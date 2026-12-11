@@ -157,8 +157,8 @@ export default function QuotesPage() {
           </div>
         </div>
         
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-gray-700">
+        <div className="md:overflow-x-auto">
+          <table className="table-cards w-full text-left text-sm text-gray-700">
             <thead className="bg-gray-50 text-gray-500 font-semibold uppercase text-xs">
               <tr>
                 <th className="py-3 px-4 border-b border-gray-200">Référence</th>

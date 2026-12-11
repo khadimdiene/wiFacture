@@ -274,8 +274,8 @@ export default function LogisticsPage() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-gray-700">
+        <div className="md:overflow-x-auto">
+          <table className="table-cards w-full text-left text-sm text-gray-700">
             <thead className="bg-gray-50/75 text-gray-500 font-semibold uppercase tracking-wider text-xs">
               <tr>
                 <th className="py-3.5 px-5 border-b border-gray-200">Référence</th>

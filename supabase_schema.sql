@@ -1,151 +1,940 @@
--- ============================================================
--- WiFacture - Script SQL Complet (Copier-Coller dans Supabase)
--- ============================================================
+-- ============================================================================
+-- WiFacture — Schéma complet multi-entreprises (SaaS)
+-- ----------------------------------------------------------------------------
+-- À coller en entier dans Supabase > SQL Editor > Run.
+-- Le script est ré-exécutable : il crée ce qui manque et met à niveau
+-- l'existant sans supprimer de données.
+--
+-- Principe (comme Odoo) : un seul tableau de bord, plusieurs entreprises.
+--   * organizations         = une entreprise cliente (un « espace »)
+--   * organization_members  = qui a accès à quelle entreprise, avec quel rôle
+--   * chaque table métier porte organization_id ; la sécurité RLS garantit
+--     qu'un utilisateur ne voit QUE les données de son entreprise active.
+--   * plans                 = forfaits (Gratuit / Pro / Entreprise) et limites,
+--     appliquées directement par la base (impossible à contourner côté navigateur).
+-- ============================================================================
 
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+create extension if not exists "uuid-ossp";
+create extension if not exists pgcrypto;
 
--- 1. CLIENTS
-CREATE TABLE IF NOT EXISTS clients (
-  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
-  name TEXT NOT NULL,
-  email TEXT,
-  phone TEXT,
-  address TEXT,
-  type TEXT DEFAULT 'Entreprise',
-  status TEXT DEFAULT 'Actif',
-  created_at TIMESTAMPTZ DEFAULT NOW()
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 1. FORFAITS
+-- null = illimité
+-- ─────────────────────────────────────────────────────────────────────────────
+create table if not exists public.plans (
+  code                text primary key,
+  name                text not null,
+  price_monthly       integer,          -- FCFA / mois (null = pas d'offre mensuelle)
+  price_yearly        integer,          -- FCFA / an
+  max_stores          integer,
+  max_users           integer,
+  max_products        integer,
+  max_invoices_month  integer,
+  modules             text[] not null default '{}',
+  sort                integer not null default 0
 );
 
--- 2. INVOICES
-CREATE TABLE IF NOT EXISTS invoices (
-  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
-  reference TEXT UNIQUE NOT NULL,
-  client_id UUID REFERENCES clients(id) ON DELETE SET NULL,
-  customer TEXT NOT NULL,
-  salesman TEXT,
-  amount NUMERIC DEFAULT 0,
-  subtotal NUMERIC DEFAULT 0,
-  tax_amount NUMERIC DEFAULT 0,
-  status TEXT DEFAULT 'brouillon' CHECK (status IN ('brouillon', 'envoyée', 'payée', 'en retard')),
-  date DATE NOT NULL DEFAULT CURRENT_DATE,
-  due_date DATE,
-  invoice_number TEXT,
-  items JSONB DEFAULT '[]',
-  created_at TIMESTAMPTZ DEFAULT NOW()
+insert into public.plans (code, name, price_monthly, price_yearly, max_stores, max_users, max_products, max_invoices_month, modules, sort) values
+  ('gratuit', 'Gratuit', 0, 0, 1, 1, 50, 20,
+    array['dashboard','invoices','quotes','contacts','pos','inventory','settings'], 1),
+  ('pro', 'Pro', 5000, 50000, 2, 3, null, null,
+    array['dashboard','invoices','quotes','orders','contacts','pos','inventory','purchases','cessions','reporting','team','settings'], 2),
+  ('entreprise', 'Entreprise', null, 150000, null, null, null, null,
+    array['dashboard','invoices','quotes','orders','contacts','pos','inventory','purchases','cessions','reporting','team','settings','logistics','manufacturing','accounting'], 3)
+on conflict (code) do update set
+  name = excluded.name, price_monthly = excluded.price_monthly, price_yearly = excluded.price_yearly,
+  max_stores = excluded.max_stores, max_users = excluded.max_users, max_products = excluded.max_products,
+  max_invoices_month = excluded.max_invoices_month, modules = excluded.modules, sort = excluded.sort;
+
+-- L'ancien plan « Business » est remplacé par « Entreprise ».
+delete from public.plans where code not in ('gratuit','pro','entreprise');
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 2. ENTREPRISES, MEMBRES, INVITATIONS, PROFILS
+-- ─────────────────────────────────────────────────────────────────────────────
+create table if not exists public.organizations (
+  id               uuid primary key default gen_random_uuid(),
+  name             text not null,
+  owner_id         uuid references auth.users(id) on delete set null,
+  plan             text not null default 'gratuit' references public.plans(code),
+  billing_cycle    text not null default 'mensuel' check (billing_cycle in ('mensuel','annuel')),
+  plan_expires_at  timestamptz,
+  is_trial         boolean not null default false,
+  status           text not null default 'actif' check (status in ('actif','suspendu')),
+  phone            text,
+  created_at       timestamptz not null default now()
 );
 
--- 3. PURCHASES
-CREATE TABLE IF NOT EXISTS purchases (
-  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
-  reference TEXT UNIQUE NOT NULL,
-  supplier TEXT NOT NULL,
-  item_name TEXT,
-  quantity INTEGER DEFAULT 1,
-  unit TEXT DEFAULT 'Pièce',
-  date DATE DEFAULT CURRENT_DATE,
-  amount NUMERIC DEFAULT 0,
-  status TEXT DEFAULT 'en attente' CHECK (status IN ('reçue', 'en attente', 'annulée')),
-  created_at TIMESTAMPTZ DEFAULT NOW()
+create table if not exists public.stores (
+  id          uuid primary key default gen_random_uuid(),
+  name        text not null,
+  location    text,
+  created_at  timestamptz not null default now()
 );
 
--- 4. DELIVERIES
-CREATE TABLE IF NOT EXISTS deliveries (
-  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
-  reference TEXT UNIQUE NOT NULL,
-  customer TEXT NOT NULL,
-  address TEXT,
-  driver TEXT DEFAULT 'Non assigné',
-  status TEXT DEFAULT 'en préparation' CHECK (status IN ('en préparation', 'en transit', 'livré')),
-  expected_date DATE,
-  created_at TIMESTAMPTZ DEFAULT NOW()
+create table if not exists public.organization_members (
+  organization_id  uuid not null references public.organizations(id) on delete cascade,
+  user_id          uuid not null references auth.users(id) on delete cascade,
+  role             text not null default 'owner'
+                   check (role in ('owner','admin','comptable','commercial','caissier','lecture')),
+  store_id         uuid references public.stores(id) on delete set null,
+  created_at       timestamptz not null default now(),
+  primary key (organization_id, user_id)
+);
+create index if not exists organization_members_user_idx on public.organization_members(user_id);
+
+create table if not exists public.organization_invites (
+  id               uuid primary key default gen_random_uuid(),
+  organization_id  uuid not null references public.organizations(id) on delete cascade,
+  email            text not null,
+  role             text not null default 'commercial'
+                   check (role in ('admin','comptable','commercial','caissier','lecture')),
+  invited_by       uuid references auth.users(id) on delete set null,
+  created_at       timestamptz not null default now()
+);
+create unique index if not exists organization_invites_org_email_idx
+  on public.organization_invites(organization_id, lower(email));
+
+create table if not exists public.profiles (
+  id          uuid primary key,
+  full_name   text,
+  email       text not null,
+  created_at  timestamptz default now()
+);
+alter table public.profiles add column if not exists phone text;
+alter table public.profiles add column if not exists current_org_id uuid references public.organizations(id) on delete set null;
+alter table public.profiles add column if not exists is_super_admin boolean not null default false;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 3. FONCTIONS DE SÉCURITÉ (utilisées par les règles RLS)
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- Entreprises dont l'utilisateur connecté est membre (évite la récursion dans les règles RLS).
+create or replace function public.my_org_ids()
+returns setof uuid language sql stable security definer set search_path = public as $$
+  select organization_id from organization_members where user_id = auth.uid()
+$$;
+
+-- Entreprise active de l'utilisateur connecté (vérifie qu'il en est bien membre).
+create or replace function public.current_org_id()
+returns uuid language sql stable security definer set search_path = public as $$
+  select p.current_org_id
+  from profiles p
+  where p.id = auth.uid()
+    and exists (select 1 from organization_members m
+                where m.user_id = p.id and m.organization_id = p.current_org_id)
+$$;
+
+create or replace function public.is_super_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((select is_super_admin from profiles where id = auth.uid()), false)
+$$;
+
+create or replace function public.member_role(p_org uuid)
+returns text language sql stable security definer set search_path = public as $$
+  select role from organization_members where organization_id = p_org and user_id = auth.uid()
+$$;
+
+-- Forfait réellement appliqué : un forfait payant expiré retombe sur « gratuit ».
+create or replace function public.org_plan(p_org uuid)
+returns text language sql stable security definer set search_path = public as $$
+  select case
+           when o.plan <> 'gratuit' and o.plan_expires_at is not null and o.plan_expires_at < now()
+             then 'gratuit'
+           else o.plan
+         end
+  from organizations o where o.id = p_org
+$$;
+
+create or replace function public.org_has_module(p_org uuid, p_module text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce(p_module = any(pl.modules), false)
+  from plans pl where pl.code = public.org_plan(p_org)
+$$;
+
+-- Écriture autorisée : membre non « lecture seule » d'une entreprise non suspendue.
+create or replace function public.can_write(p_org uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from organization_members m
+    join organizations o on o.id = m.organization_id
+    where m.organization_id = p_org and m.user_id = auth.uid()
+      and m.role <> 'lecture' and o.status = 'actif'
+  )
+$$;
+
+create or replace function public.can_admin(p_org uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from organization_members
+    where organization_id = p_org and user_id = auth.uid() and role in ('owner','admin')
+  )
+$$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 4. TABLES MÉTIER
+-- ─────────────────────────────────────────────────────────────────────────────
+create table if not exists public.clients (
+  id uuid primary key default gen_random_uuid(),
+  name text not null, email text, phone text, address text,
+  type text default 'client', status text default 'Actif',
+  created_at timestamptz default now()
 );
 
--- 5. MANUFACTURING ORDERS
-CREATE TABLE IF NOT EXISTS manufacturing_orders (
-  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
-  reference TEXT UNIQUE NOT NULL,
-  product TEXT NOT NULL,
-  quantity INTEGER DEFAULT 1,
-  start_date DATE DEFAULT CURRENT_DATE,
-  end_date DATE,
-  status TEXT DEFAULT 'planifié' CHECK (status IN ('planifié', 'en cours', 'terminé')),
-  progress INTEGER DEFAULT 0,
-  created_at TIMESTAMPTZ DEFAULT NOW()
+create table if not exists public.invoices (
+  id uuid primary key default gen_random_uuid(),
+  reference text not null,
+  client_id uuid references public.clients(id) on delete set null,
+  customer text not null,
+  salesman text,
+  amount numeric default 0, subtotal numeric default 0, tax_amount numeric default 0,
+  status text default 'brouillon' check (status in ('brouillon','envoyée','payée','en retard')),
+  date date not null default current_date,
+  due_date date,
+  invoice_number text,
+  items jsonb default '[]',
+  created_at timestamptz default now()
+);
+alter table public.invoices add column if not exists document_type text default 'Facture';
+
+create table if not exists public.quotes (
+  id uuid primary key default gen_random_uuid(),
+  reference text not null, customer text not null,
+  amount numeric default 0, date date default current_date,
+  status text default 'En attente',
+  created_at timestamptz default now()
 );
 
--- 6. CONSIGNMENTS
-CREATE TABLE IF NOT EXISTS consignments (
-  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
-  reference TEXT UNIQUE NOT NULL,
-  client_id UUID REFERENCES clients(id) ON DELETE SET NULL,
-  item_name TEXT NOT NULL,
-  quantity INTEGER DEFAULT 1,
-  unit_price NUMERIC DEFAULT 0,
-  total_amount NUMERIC DEFAULT 0,
-  paid_amount NUMERIC DEFAULT 0,
-  status TEXT DEFAULT 'En cours' CHECK (status IN ('En cours', 'Vendu', 'Retourné')),
-  created_at TIMESTAMPTZ DEFAULT NOW()
+create table if not exists public.orders (
+  id uuid primary key default gen_random_uuid(),
+  reference text not null, customer text not null,
+  amount numeric default 0, date date default current_date,
+  status text default 'En cours',
+  created_at timestamptz default now()
 );
 
--- 7. PRODUCTS
-CREATE TABLE IF NOT EXISTS products (
-  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
-  name TEXT NOT NULL,
-  sku TEXT UNIQUE,
-  category TEXT,
-  price NUMERIC DEFAULT 0,
-  stock INTEGER DEFAULT 0,
-  created_at TIMESTAMPTZ DEFAULT NOW()
+create table if not exists public.purchases (
+  id uuid primary key default gen_random_uuid(),
+  reference text not null, supplier text not null, item_name text,
+  quantity integer default 1, unit text default 'Pièce',
+  date date default current_date, amount numeric default 0,
+  status text default 'en attente' check (status in ('reçue','en attente','annulée')),
+  created_at timestamptz default now()
 );
 
--- 8. COMPANY SETTINGS
-CREATE TABLE IF NOT EXISTS company_settings (
-  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
-  legal_name TEXT DEFAULT 'WiFacture',
-  logo_url TEXT,
-  ninea TEXT,
-  rccm TEXT,
-  social_address TEXT,
-  email TEXT,
-  pro_phone TEXT,
-  region TEXT DEFAULT 'Dakar',
-  currency TEXT DEFAULT 'XOF',
-  invoice_template TEXT DEFAULT 'Standard',
-  created_at TIMESTAMPTZ DEFAULT NOW()
+create table if not exists public.deliveries (
+  id uuid primary key default gen_random_uuid(),
+  reference text not null, customer text not null, address text,
+  driver text default 'Non assigné',
+  status text default 'en préparation' check (status in ('en préparation','en transit','livré')),
+  expected_date date,
+  created_at timestamptz default now()
 );
 
--- Ajout colonnes si table déjà existante
-ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS logo_url TEXT;
-ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS rccm TEXT;
-
--- 9. STORES
-CREATE TABLE IF NOT EXISTS stores (
-  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
-  name TEXT NOT NULL,
-  location TEXT,
-  created_at TIMESTAMPTZ DEFAULT NOW()
+create table if not exists public.manufacturing_orders (
+  id uuid primary key default gen_random_uuid(),
+  reference text not null, product text not null,
+  quantity integer default 1, start_date date default current_date, end_date date,
+  status text default 'planifié' check (status in ('planifié','en cours','terminé')),
+  progress integer default 0,
+  created_at timestamptz default now()
 );
 
--- 10. PROFILES
-CREATE TABLE IF NOT EXISTS profiles (
-  id UUID PRIMARY KEY,
-  full_name TEXT,
-  email TEXT NOT NULL,
-  subscription_plan TEXT DEFAULT 'Gratuit',
-  stores_limit INTEGER DEFAULT 1,
-  status TEXT DEFAULT 'Actif',
-  created_at TIMESTAMPTZ DEFAULT NOW()
+create table if not exists public.consignments (
+  id uuid primary key default gen_random_uuid(),
+  reference text not null,
+  client_id uuid references public.clients(id) on delete set null,
+  item_name text not null, quantity integer default 1,
+  unit_price numeric default 0, total_amount numeric default 0, paid_amount numeric default 0,
+  status text default 'En cours' check (status in ('En cours','Vendu','Retourné')),
+  created_at timestamptz default now()
 );
 
--- Désactiver RLS pour les tests
-ALTER TABLE company_settings DISABLE ROW LEVEL SECURITY;
-ALTER TABLE clients DISABLE ROW LEVEL SECURITY;
-ALTER TABLE invoices DISABLE ROW LEVEL SECURITY;
-ALTER TABLE purchases DISABLE ROW LEVEL SECURITY;
-ALTER TABLE deliveries DISABLE ROW LEVEL SECURITY;
-ALTER TABLE manufacturing_orders DISABLE ROW LEVEL SECURITY;
-ALTER TABLE consignments DISABLE ROW LEVEL SECURITY;
-ALTER TABLE products DISABLE ROW LEVEL SECURITY;
-ALTER TABLE stores DISABLE ROW LEVEL SECURITY;
+create table if not exists public.company_settings (
+  id uuid primary key default gen_random_uuid(),
+  legal_name text default 'WiFacture', logo_url text, ninea text, rccm text,
+  social_address text, email text, pro_phone text,
+  region text default 'Dakar', currency text default 'XOF',
+  invoice_template text default 'Standard',
+  created_at timestamptz default now()
+);
 
-SELECT 'Toutes les tables WiFacture créées avec succès ✅' AS resultat;
+-- Produits : rattachés à une boutique (le stock est suivi par boutique).
+create table if not exists public.products (
+  id          uuid primary key default gen_random_uuid(),
+  store_id    uuid references public.stores(id) on delete cascade,
+  name        text not null,
+  sku         text,
+  category    text,
+  price       numeric not null default 0,
+  cost_price  numeric not null default 0,
+  stock       integer not null default 0,
+  min_stock   integer not null default 0,
+  track_stock boolean not null default true,
+  is_active   boolean not null default true,
+  created_at  timestamptz not null default now()
+);
+alter table public.products add column if not exists store_id uuid references public.stores(id) on delete cascade;
+alter table public.products add column if not exists cost_price numeric not null default 0;
+alter table public.products add column if not exists min_stock integer not null default 0;
+alter table public.products add column if not exists track_stock boolean not null default true;
+alter table public.products add column if not exists is_active boolean not null default true;
+
+-- Ventes de caisse (POS)
+create table if not exists public.sales (
+  id              uuid primary key default gen_random_uuid(),
+  store_id        uuid references public.stores(id) on delete set null,
+  reference       text not null,
+  total           numeric not null default 0,
+  payment_method  text not null check (payment_method in ('Espèces','Wave','Orange Money','Carte')),
+  status          text not null default 'validée' check (status in ('validée','annulée')),
+  cashier_id      uuid default auth.uid(),
+  created_at      timestamptz not null default now()
+);
+
+create table if not exists public.sale_items (
+  id          uuid primary key default gen_random_uuid(),
+  sale_id     uuid not null references public.sales(id) on delete cascade,
+  product_id  uuid references public.products(id) on delete set null,
+  name        text not null,
+  unit_price  numeric not null default 0,
+  quantity    integer not null default 1,
+  total       numeric not null default 0
+);
+
+-- Colonnes éventuellement absentes sur des tables créées à la main auparavant.
+alter table public.quotes  add column if not exists reference text;
+alter table public.quotes  add column if not exists customer text;
+alter table public.quotes  add column if not exists amount numeric default 0;
+alter table public.quotes  add column if not exists date date default current_date;
+alter table public.quotes  add column if not exists status text default 'En attente';
+alter table public.quotes  add column if not exists created_at timestamptz default now();
+alter table public.orders  add column if not exists reference text;
+alter table public.orders  add column if not exists customer text;
+alter table public.orders  add column if not exists amount numeric default 0;
+alter table public.orders  add column if not exists date date default current_date;
+alter table public.orders  add column if not exists status text default 'En cours';
+alter table public.orders  add column if not exists created_at timestamptz default now();
+alter table public.stores  add column if not exists location text;
+alter table public.stores  add column if not exists created_at timestamptz default now();
+alter table public.company_settings add column if not exists logo_url text;
+alter table public.company_settings add column if not exists rccm text;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 5. organization_id SUR TOUTES LES TABLES MÉTIER + unicité par entreprise
+-- ─────────────────────────────────────────────────────────────────────────────
+do $$
+declare
+  t text;
+  c record;
+  tenant_tables text[] := array['stores','clients','invoices','quotes','orders','purchases','deliveries',
+                                'manufacturing_orders','consignments','company_settings','products',
+                                'sales','sale_items'];
+begin
+  foreach t in array tenant_tables loop
+    execute format('alter table public.%I add column if not exists organization_id uuid references public.organizations(id) on delete cascade', t);
+    execute format('alter table public.%I alter column organization_id set default public.current_org_id()', t);
+    execute format('create index if not exists %I on public.%I(organization_id)', t || '_org_idx', t);
+
+    -- Les anciennes contraintes UNIQUE globales (reference, sku) empêcheraient deux
+    -- entreprises d'avoir la même numérotation : on les supprime.
+    for c in
+      select con.conname
+      from pg_constraint con
+      join pg_attribute a on a.attrelid = con.conrelid and a.attnum = any(con.conkey)
+      where con.conrelid = format('public.%I', t)::regclass
+        and con.contype = 'u'
+        and array_length(con.conkey, 1) = 1
+        and a.attname in ('reference','sku')
+    loop
+      execute format('alter table public.%I drop constraint %I', t, c.conname);
+    end loop;
+  end loop;
+end $$;
+
+create unique index if not exists invoices_org_reference_idx             on public.invoices(organization_id, reference);
+create unique index if not exists quotes_org_reference_idx               on public.quotes(organization_id, reference);
+create unique index if not exists orders_org_reference_idx               on public.orders(organization_id, reference);
+create unique index if not exists purchases_org_reference_idx            on public.purchases(organization_id, reference);
+create unique index if not exists deliveries_org_reference_idx           on public.deliveries(organization_id, reference);
+create unique index if not exists manufacturing_orders_org_reference_idx on public.manufacturing_orders(organization_id, reference);
+create unique index if not exists consignments_org_reference_idx         on public.consignments(organization_id, reference);
+create unique index if not exists products_store_sku_idx                 on public.products(store_id, sku) where sku is not null and sku <> '';
+create unique index if not exists company_settings_org_idx               on public.company_settings(organization_id);
+create index if not exists products_store_idx      on public.products(store_id);
+create index if not exists sales_org_created_idx   on public.sales(organization_id, created_at desc);
+create index if not exists sale_items_sale_idx     on public.sale_items(sale_id);
+create index if not exists invoices_org_created_idx on public.invoices(organization_id, created_at desc);
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 6. LIMITES DES FORFAITS (appliquées par la base)
+-- ─────────────────────────────────────────────────────────────────────────────
+create or replace function public.enforce_plan_limits()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  v_plan plans%rowtype;
+  v_count integer;
+begin
+  select * into v_plan from plans where code = public.org_plan(new.organization_id);
+  if not found then return new; end if;
+
+  if tg_table_name = 'stores' and v_plan.max_stores is not null then
+    select count(*) into v_count from stores where organization_id = new.organization_id;
+    if v_count >= v_plan.max_stores then
+      raise exception 'LIMITE_FORFAIT: Votre forfait % permet % boutique(s). Passez au forfait supérieur pour en ajouter.', v_plan.name, v_plan.max_stores;
+    end if;
+  elsif tg_table_name = 'products' and v_plan.max_products is not null then
+    select count(*) into v_count from products where organization_id = new.organization_id;
+    if v_count >= v_plan.max_products then
+      raise exception 'LIMITE_FORFAIT: Votre forfait % permet % produits. Passez au forfait supérieur pour en ajouter.', v_plan.name, v_plan.max_products;
+    end if;
+  elsif tg_table_name = 'invoices' and v_plan.max_invoices_month is not null then
+    select count(*) into v_count from invoices
+      where organization_id = new.organization_id and created_at >= date_trunc('month', now());
+    if v_count >= v_plan.max_invoices_month then
+      raise exception 'LIMITE_FORFAIT: Votre forfait % permet % factures par mois. Passez au forfait supérieur pour continuer.', v_plan.name, v_plan.max_invoices_month;
+    end if;
+  elsif tg_table_name = 'organization_members' and v_plan.max_users is not null then
+    select count(*) into v_count from organization_members where organization_id = new.organization_id;
+    if v_count >= v_plan.max_users then
+      raise exception 'LIMITE_FORFAIT: Votre forfait % permet % utilisateur(s).', v_plan.name, v_plan.max_users;
+    end if;
+  elsif tg_table_name = 'organization_invites' and v_plan.max_users is not null then
+    select (select count(*) from organization_members where organization_id = new.organization_id)
+         + (select count(*) from organization_invites where organization_id = new.organization_id)
+      into v_count;
+    if v_count >= v_plan.max_users then
+      raise exception 'LIMITE_FORFAIT: Votre forfait % permet % utilisateur(s). Passez au forfait supérieur pour inviter plus de collaborateurs.', v_plan.name, v_plan.max_users;
+    end if;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists stores_plan_limit on public.stores;
+create trigger stores_plan_limit before insert on public.stores
+  for each row execute function public.enforce_plan_limits();
+drop trigger if exists products_plan_limit on public.products;
+create trigger products_plan_limit before insert on public.products
+  for each row execute function public.enforce_plan_limits();
+drop trigger if exists invoices_plan_limit on public.invoices;
+create trigger invoices_plan_limit before insert on public.invoices
+  for each row execute function public.enforce_plan_limits();
+drop trigger if exists members_plan_limit on public.organization_members;
+create trigger members_plan_limit before insert on public.organization_members
+  for each row execute function public.enforce_plan_limits();
+drop trigger if exists invites_plan_limit on public.organization_invites;
+create trigger invites_plan_limit before insert on public.organization_invites
+  for each row execute function public.enforce_plan_limits();
+
+-- Un produit doit appartenir à une boutique de la même entreprise.
+create or replace function public.check_product_store()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.store_id is not null and not exists (
+    select 1 from stores where id = new.store_id and organization_id = new.organization_id
+  ) then
+    raise exception 'Boutique invalide pour ce produit.';
+  end if;
+  return new;
+end $$;
+drop trigger if exists products_store_check on public.products;
+create trigger products_store_check before insert or update of store_id on public.products
+  for each row execute function public.check_product_store();
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 7. INSCRIPTION : création automatique de l'espace entreprise
+--    (ou rattachement à l'entreprise qui a invité cet email)
+-- ─────────────────────────────────────────────────────────────────────────────
+create or replace function public.setup_user_workspace(p_user uuid, p_email text, p_meta jsonb)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  v_org uuid;
+  v_inv organization_invites%rowtype;
+  v_name text;
+begin
+  insert into profiles (id, email, full_name, phone)
+  values (p_user, p_email, coalesce(p_meta->>'full_name', ''), p_meta->>'phone')
+  on conflict (id) do update set email = excluded.email;
+
+  select * into v_inv from organization_invites
+   where lower(email) = lower(p_email) order by created_at limit 1;
+
+  if found then
+    -- Invité par une entreprise : il rejoint cet espace avec le rôle prévu.
+    delete from organization_invites where id = v_inv.id;
+    insert into organization_members (organization_id, user_id, role)
+    values (v_inv.organization_id, p_user, v_inv.role)
+    on conflict do nothing;
+    v_org := v_inv.organization_id;
+  else
+    -- Nouveau commerçant : nouvel espace avec 14 jours d'essai du forfait Entreprise.
+    v_name := coalesce(nullif(trim(p_meta->>'company_name'), ''),
+                       nullif(trim(p_meta->>'full_name'), ''),
+                       split_part(p_email, '@', 1));
+    insert into organizations (name, owner_id, plan, plan_expires_at, is_trial, phone)
+    values (v_name, p_user, 'entreprise', now() + interval '14 days', true, p_meta->>'phone')
+    returning id into v_org;
+    insert into organization_members (organization_id, user_id, role) values (v_org, p_user, 'owner');
+    insert into stores (organization_id, name) values (v_org, 'Boutique principale');
+    insert into company_settings (organization_id, legal_name, email, pro_phone)
+    values (v_org, v_name, p_email, p_meta->>'phone');
+  end if;
+
+  update profiles set current_org_id = v_org,
+                      is_super_admin = is_super_admin or lower(p_email) = 'khadimdiene47@gmail.com'
+   where id = p_user;
+  return v_org;
+end $$;
+
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  perform public.setup_user_workspace(new.id, new.email, coalesce(new.raw_user_meta_data, '{}'::jsonb));
+  return new;
+end $$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 8. MIGRATION DES COMPTES ET DONNÉES EXISTANTS
+-- ─────────────────────────────────────────────────────────────────────────────
+do $$
+declare
+  u record;
+  v_admin_org uuid;
+  v_has_null boolean;
+  t text;
+begin
+  -- Chaque utilisateur existant sans entreprise reçoit son espace.
+  for u in
+    select au.id, au.email, au.raw_user_meta_data
+    from auth.users au
+    where not exists (select 1 from organization_members m where m.user_id = au.id)
+  loop
+    perform public.setup_user_workspace(u.id, u.email, coalesce(u.raw_user_meta_data, '{}'::jsonb));
+  end loop;
+
+  -- Super administrateur de la plateforme.
+  update profiles set is_super_admin = true where lower(email) = 'khadimdiene47@gmail.com';
+
+  -- Les données de test créées avant le multi-entreprises sont rattachées
+  -- à l'espace du super administrateur.
+  select m.organization_id into v_admin_org
+  from organization_members m join profiles p on p.id = m.user_id
+  where p.is_super_admin and m.role = 'owner'
+  order by m.created_at limit 1;
+
+  if v_admin_org is not null then
+    foreach t in array array['stores','clients','invoices','quotes','orders','purchases','deliveries',
+                             'manufacturing_orders','consignments','products','sales','sale_items'] loop
+      execute format('update public.%I set organization_id = $1 where organization_id is null', t) using v_admin_org;
+    end loop;
+    -- Paramètres orphelins : seulement si l'espace n'en a pas déjà.
+    if not exists (select 1 from company_settings where organization_id = v_admin_org) then
+      update company_settings set organization_id = v_admin_org
+       where id = (select id from company_settings where organization_id is null order by created_at limit 1);
+    end if;
+  end if;
+
+  -- Produits sans boutique : rattachés à la première boutique de leur entreprise.
+  update products p set store_id = (
+    select s.id from stores s where s.organization_id = p.organization_id order by s.created_at limit 1)
+  where p.store_id is null;
+
+  -- organization_id devient obligatoire quand il n'y a plus de ligne orpheline.
+  foreach t in array array['stores','clients','invoices','quotes','orders','purchases','deliveries',
+                           'manufacturing_orders','consignments','company_settings','products','sales','sale_items'] loop
+    if not exists (select 1 from information_schema.columns
+                   where table_schema='public' and table_name=t and column_name='organization_id' and is_nullable='NO') then
+      execute format('select exists (select 1 from public.%I where organization_id is null)', t) into v_has_null;
+      if not v_has_null then
+        execute format('alter table public.%I alter column organization_id set not null', t);
+      end if;
+    end if;
+  end loop;
+end $$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 9. SÉCURITÉ RLS : chaque entreprise ne voit que ses propres données
+-- ─────────────────────────────────────────────────────────────────────────────
+do $$
+declare
+  t text;
+  pol record;
+  module_of jsonb := '{
+    "quotes":"quotes","orders":"orders","purchases":"purchases","deliveries":"logistics",
+    "manufacturing_orders":"manufacturing","consignments":"cessions"
+  }'::jsonb;
+  write_check text;
+begin
+  foreach t in array array['stores','clients','invoices','quotes','orders','purchases','deliveries',
+                           'manufacturing_orders','consignments','company_settings','products','sales','sale_items'] loop
+    execute format('alter table public.%I enable row level security', t);
+    for pol in select policyname from pg_policies where schemaname = 'public' and tablename = t loop
+      execute format('drop policy %I on public.%I', pol.policyname, t);
+    end loop;
+
+    write_check := 'organization_id = (select public.current_org_id()) and public.can_write(organization_id)';
+    if module_of ? t then
+      write_check := write_check || format(' and public.org_has_module(organization_id, %L)', module_of->>t);
+    end if;
+
+    execute format('create policy tenant_select on public.%I for select to authenticated using (organization_id = (select public.current_org_id()))', t);
+    execute format('create policy tenant_insert on public.%I for insert to authenticated with check (%s)', t, write_check);
+    execute format('create policy tenant_update on public.%I for update to authenticated using (organization_id = (select public.current_org_id())) with check (%s)', t, write_check);
+    execute format('create policy tenant_delete on public.%I for delete to authenticated using (organization_id = (select public.current_org_id()) and public.can_write(organization_id))', t);
+  end loop;
+end $$;
+
+-- Paramètres et boutiques : modification réservée au propriétaire / administrateur.
+do $$
+declare t text;
+begin
+  foreach t in array array['stores','company_settings'] loop
+    execute format('drop policy if exists tenant_insert on public.%I', t);
+    execute format('drop policy if exists tenant_update on public.%I', t);
+    execute format('drop policy if exists tenant_delete on public.%I', t);
+    execute format('create policy tenant_insert on public.%I for insert to authenticated
+      with check (organization_id = (select public.current_org_id()) and public.can_admin(organization_id))', t);
+    execute format('create policy tenant_update on public.%I for update to authenticated
+      using (organization_id = (select public.current_org_id()))
+      with check (organization_id = (select public.current_org_id()) and public.can_admin(organization_id))', t);
+    execute format('create policy tenant_delete on public.%I for delete to authenticated
+      using (organization_id = (select public.current_org_id()) and public.can_admin(organization_id))', t);
+  end loop;
+end $$;
+
+-- Plans : lisibles par tous (affichage des tarifs).
+alter table public.plans enable row level security;
+drop policy if exists plans_read on public.plans;
+create policy plans_read on public.plans for select to anon, authenticated using (true);
+
+-- Entreprises : visibles par leurs membres ; seuls nom et téléphone sont modifiables
+-- par l'entreprise elle-même. Forfait et statut passent par les fonctions admin.
+alter table public.organizations enable row level security;
+drop policy if exists org_select on public.organizations;
+drop policy if exists org_update on public.organizations;
+create policy org_select on public.organizations for select to authenticated
+  using (id in (select public.my_org_ids()));
+create policy org_update on public.organizations for update to authenticated
+  using (public.can_admin(id)) with check (public.can_admin(id));
+revoke update on public.organizations from anon, authenticated;
+grant update (name, phone) on public.organizations to authenticated;
+
+alter table public.organization_members enable row level security;
+drop policy if exists members_select on public.organization_members;
+create policy members_select on public.organization_members for select to authenticated
+  using (organization_id in (select public.my_org_ids()));
+
+alter table public.organization_invites enable row level security;
+drop policy if exists invites_select on public.organization_invites;
+drop policy if exists invites_insert on public.organization_invites;
+drop policy if exists invites_delete on public.organization_invites;
+create policy invites_select on public.organization_invites for select to authenticated
+  using (public.can_admin(organization_id));
+create policy invites_insert on public.organization_invites for insert to authenticated
+  with check (public.can_admin(organization_id) and organization_id = (select public.current_org_id()));
+create policy invites_delete on public.organization_invites for delete to authenticated
+  using (public.can_admin(organization_id));
+
+alter table public.profiles enable row level security;
+do $$ declare pol record; begin
+  for pol in select policyname from pg_policies where schemaname='public' and tablename='profiles' loop
+    execute format('drop policy %I on public.profiles', pol.policyname);
+  end loop;
+end $$;
+create policy profiles_select on public.profiles for select to authenticated
+  using (
+    id = auth.uid()
+    or id in (select m.user_id from public.organization_members m
+              where m.organization_id in (select public.my_org_ids()))
+  );
+create policy profiles_update on public.profiles for update to authenticated
+  using (id = auth.uid()) with check (id = auth.uid());
+revoke update on public.profiles from anon, authenticated;
+grant update (full_name, phone) on public.profiles to authenticated;
+
+-- Anciennes tables non utilisées : verrouillées.
+do $$ begin
+  if to_regclass('public.inventory') is not null then
+    execute 'alter table public.inventory enable row level security';
+  end if;
+end $$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 10. FONCTIONS APPELÉES PAR L'APPLICATION
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- Contexte complet de l'utilisateur connecté (entreprise active, forfait, rôle, limites).
+create or replace function public.my_context()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare
+  v_org uuid := public.current_org_id();
+  v_res jsonb;
+begin
+  if auth.uid() is null then return null; end if;
+
+  -- Utilisateur sans entreprise active valide : on prend sa première entreprise.
+  if v_org is null then
+    select organization_id into v_org from organization_members
+     where user_id = auth.uid() order by created_at limit 1;
+  end if;
+
+  select jsonb_build_object(
+    'user_id', p.id,
+    'email', p.email,
+    'full_name', p.full_name,
+    'is_super_admin', p.is_super_admin,
+    'organization', case when o.id is null then null else jsonb_build_object(
+        'id', o.id, 'name', o.name, 'plan', o.plan, 'effective_plan', public.org_plan(o.id),
+        'billing_cycle', o.billing_cycle, 'plan_expires_at', o.plan_expires_at,
+        'is_trial', o.is_trial, 'status', o.status, 'phone', o.phone) end,
+    'role', m.role,
+    'store_id', m.store_id,
+    'plan', (select to_jsonb(pl) from plans pl where pl.code = public.org_plan(o.id)),
+    'usage', case when o.id is null then null else jsonb_build_object(
+        'stores',   (select count(*) from stores   where organization_id = o.id),
+        'users',    (select count(*) from organization_members where organization_id = o.id),
+        'products', (select count(*) from products where organization_id = o.id),
+        'invoices_month', (select count(*) from invoices where organization_id = o.id
+                                                     and created_at >= date_trunc('month', now()))) end,
+    'organizations', (select coalesce(jsonb_agg(jsonb_build_object('id', o2.id, 'name', o2.name, 'role', m2.role) order by o2.name), '[]'::jsonb)
+                      from organization_members m2 join organizations o2 on o2.id = m2.organization_id
+                      where m2.user_id = auth.uid())
+  ) into v_res
+  from profiles p
+  left join organizations o on o.id = v_org
+  left join organization_members m on m.organization_id = o.id and m.user_id = p.id
+  where p.id = auth.uid();
+
+  return v_res;
+end $$;
+
+-- Assure qu'un utilisateur connecté a bien un espace (comptes créés avant ce script).
+create or replace function public.ensure_workspace()
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  v_org uuid;
+  v_user auth.users%rowtype;
+begin
+  if auth.uid() is null then raise exception 'Non connecté'; end if;
+
+  -- Invitations reçues alors que le compte existait déjà : on les accepte.
+  declare v_inv organization_invites%rowtype;
+  begin
+    for v_inv in select * from organization_invites
+                  where lower(email) = lower((select email from auth.users where id = auth.uid())) loop
+      begin
+        delete from organization_invites where id = v_inv.id;
+        insert into organization_members (organization_id, user_id, role)
+        values (v_inv.organization_id, auth.uid(), v_inv.role)
+        on conflict do nothing;
+      exception when others then
+        null; -- limite du forfait atteinte entre-temps : l'invitation est ignorée
+      end;
+    end loop;
+  end;
+
+  v_org := public.current_org_id();
+  if v_org is not null then return v_org; end if;
+
+  select organization_id into v_org from organization_members
+   where user_id = auth.uid() order by created_at limit 1;
+  if v_org is not null then
+    update profiles set current_org_id = v_org where id = auth.uid();
+    return v_org;
+  end if;
+
+  select * into v_user from auth.users where id = auth.uid();
+  return public.setup_user_workspace(v_user.id, v_user.email, coalesce(v_user.raw_user_meta_data, '{}'::jsonb));
+end $$;
+
+-- Changer d'entreprise active (utilisateur membre de plusieurs espaces).
+create or replace function public.switch_organization(p_org uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not exists (select 1 from organization_members where organization_id = p_org and user_id = auth.uid()) then
+    raise exception 'Accès refusé à cette entreprise.';
+  end if;
+  update profiles set current_org_id = p_org where id = auth.uid();
+end $$;
+
+-- Encaissement POS : vérifie le stock, le décrémente et enregistre la vente en une seule transaction.
+create or replace function public.pos_checkout(p_store_id uuid, p_payment_method text, p_items jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_org uuid;
+  v_sale sales%rowtype;
+  v_item jsonb;
+  v_prod products%rowtype;
+  v_qty integer;
+  v_total numeric := 0;
+begin
+  select organization_id into v_org from stores where id = p_store_id;
+  if v_org is null or v_org is distinct from public.current_org_id() then
+    raise exception 'Boutique introuvable.';
+  end if;
+  if not public.can_write(v_org) then
+    raise exception 'Vous n''avez pas le droit d''encaisser dans cette entreprise.';
+  end if;
+  if jsonb_array_length(coalesce(p_items, '[]'::jsonb)) = 0 then
+    raise exception 'Le panier est vide.';
+  end if;
+
+  insert into sales (organization_id, store_id, reference, total, payment_method, cashier_id)
+  values (v_org, p_store_id, 'T' || to_char(clock_timestamp(), 'YYMMDD-HH24MISS-MS'), 0, p_payment_method, auth.uid())
+  returning * into v_sale;
+
+  for v_item in select * from jsonb_array_elements(p_items) loop
+    v_qty := greatest((v_item->>'quantity')::integer, 1);
+    select * into v_prod from products
+     where id = (v_item->>'product_id')::uuid and organization_id = v_org and store_id = p_store_id
+     for update;
+    if not found then
+      raise exception 'Produit introuvable dans cette boutique.';
+    end if;
+    if v_prod.track_stock then
+      if v_prod.stock < v_qty then
+        raise exception 'Stock insuffisant pour « % » (reste %).', v_prod.name, v_prod.stock;
+      end if;
+      update products set stock = stock - v_qty where id = v_prod.id;
+    end if;
+    insert into sale_items (organization_id, sale_id, product_id, name, unit_price, quantity, total)
+    values (v_org, v_sale.id, v_prod.id, v_prod.name, v_prod.price, v_qty, v_prod.price * v_qty);
+    v_total := v_total + v_prod.price * v_qty;
+  end loop;
+
+  update sales set total = v_total where id = v_sale.id returning * into v_sale;
+  return to_jsonb(v_sale);
+end $$;
+
+-- Annulation d'une vente : remet les articles en stock.
+create or replace function public.pos_cancel_sale(p_sale_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_sale sales%rowtype;
+begin
+  select * into v_sale from sales where id = p_sale_id for update;
+  if not found or v_sale.organization_id is distinct from public.current_org_id() then
+    raise exception 'Vente introuvable.';
+  end if;
+  if not public.can_write(v_sale.organization_id) then
+    raise exception 'Action non autorisée.';
+  end if;
+  if v_sale.status = 'annulée' then return; end if;
+
+  update products p set stock = p.stock + si.quantity
+    from sale_items si
+   where si.sale_id = v_sale.id and si.product_id = p.id and p.track_stock;
+  update sales set status = 'annulée' where id = v_sale.id;
+end $$;
+
+-- Gestion d'équipe (réservée au propriétaire / administrateur).
+create or replace function public.org_update_member(p_user uuid, p_role text, p_store uuid default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_org uuid := public.current_org_id();
+begin
+  if not public.can_admin(v_org) then raise exception 'Action réservée aux administrateurs.'; end if;
+  if p_role not in ('admin','comptable','commercial','caissier','lecture') then raise exception 'Rôle invalide.'; end if;
+  if exists (select 1 from organization_members where organization_id = v_org and user_id = p_user and role = 'owner') then
+    raise exception 'Le rôle du propriétaire ne peut pas être modifié.';
+  end if;
+  update organization_members set role = p_role, store_id = p_store
+   where organization_id = v_org and user_id = p_user;
+end $$;
+
+create or replace function public.org_remove_member(p_user uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_org uuid := public.current_org_id();
+begin
+  if not public.can_admin(v_org) then raise exception 'Action réservée aux administrateurs.'; end if;
+  if exists (select 1 from organization_members where organization_id = v_org and user_id = p_user and role = 'owner') then
+    raise exception 'Le propriétaire ne peut pas être retiré.';
+  end if;
+  delete from organization_members where organization_id = v_org and user_id = p_user;
+  update profiles set current_org_id = null where id = p_user and current_org_id = v_org;
+end $$;
+
+-- Liste des membres avec leur email (pour l'écran Équipe).
+create or replace function public.org_members()
+returns table (user_id uuid, email text, full_name text, role text, store_id uuid, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select m.user_id, p.email, p.full_name, m.role, m.store_id, m.created_at
+  from organization_members m join profiles p on p.id = m.user_id
+  where m.organization_id = public.current_org_id()
+  order by m.created_at
+$$;
+
+-- ── Super administration de la plateforme ──
+create or replace function public.admin_list_organizations()
+returns table (
+  id uuid, name text, owner_email text, phone text, plan text, effective_plan text,
+  billing_cycle text, plan_expires_at timestamptz, is_trial boolean, status text,
+  stores_count bigint, users_count bigint, products_count bigint,
+  sales_30d numeric, invoices_count bigint, created_at timestamptz
+) language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_super_admin() then raise exception 'Accès réservé au super administrateur.'; end if;
+  return query
+  select o.id, o.name, p.email, o.phone, o.plan, public.org_plan(o.id),
+         o.billing_cycle, o.plan_expires_at, o.is_trial, o.status,
+         (select count(*) from stores s where s.organization_id = o.id),
+         (select count(*) from organization_members m where m.organization_id = o.id),
+         (select count(*) from products pr where pr.organization_id = o.id),
+         (select coalesce(sum(sa.total), 0) from sales sa
+           where sa.organization_id = o.id and sa.status = 'validée' and sa.created_at >= now() - interval '30 days'),
+         (select count(*) from invoices i where i.organization_id = o.id),
+         o.created_at
+  from organizations o left join profiles p on p.id = o.owner_id
+  order by o.created_at desc;
+end $$;
+
+create or replace function public.admin_update_organization(
+  p_org uuid, p_plan text, p_billing_cycle text, p_expires_at timestamptz, p_status text
+) returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_super_admin() then raise exception 'Accès réservé au super administrateur.'; end if;
+  update organizations set
+    plan = p_plan,
+    billing_cycle = p_billing_cycle,
+    plan_expires_at = p_expires_at,
+    status = p_status,
+    is_trial = false
+  where id = p_org;
+end $$;
+
+-- Droits d'exécution
+revoke execute on function public.setup_user_workspace(uuid, text, jsonb) from public, anon, authenticated;
+grant execute on function public.my_context() to authenticated;
+grant execute on function public.ensure_workspace() to authenticated;
+grant execute on function public.switch_organization(uuid) to authenticated;
+grant execute on function public.pos_checkout(uuid, text, jsonb) to authenticated;
+grant execute on function public.pos_cancel_sale(uuid) to authenticated;
+grant execute on function public.org_update_member(uuid, text, uuid) to authenticated;
+grant execute on function public.org_remove_member(uuid) to authenticated;
+grant execute on function public.org_members() to authenticated;
+grant execute on function public.admin_list_organizations() to authenticated;
+grant execute on function public.admin_update_organization(uuid, text, text, timestamptz, text) to authenticated;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 11. STOCKAGE DES LOGOS (un dossier par entreprise)
+-- ─────────────────────────────────────────────────────────────────────────────
+insert into storage.buckets (id, name, public) values ('logos', 'logos', true)
+on conflict (id) do nothing;
+
+drop policy if exists logos_read on storage.objects;
+drop policy if exists logos_write on storage.objects;
+drop policy if exists logos_update on storage.objects;
+drop policy if exists logos_delete on storage.objects;
+create policy logos_read on storage.objects for select to anon, authenticated
+  using (bucket_id = 'logos');
+create policy logos_write on storage.objects for insert to authenticated
+  with check (bucket_id = 'logos' and (storage.foldername(name))[1] = (select public.current_org_id())::text);
+create policy logos_update on storage.objects for update to authenticated
+  using (bucket_id = 'logos' and (storage.foldername(name))[1] = (select public.current_org_id())::text);
+create policy logos_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'logos' and (storage.foldername(name))[1] = (select public.current_org_id())::text);
+
+select 'WiFacture multi-entreprises OK' as resultat;

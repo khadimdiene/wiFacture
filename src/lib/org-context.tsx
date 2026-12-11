@@ -1,0 +1,182 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { supabase } from "@/lib/supabase";
+import { MODULE_MIN_PLAN, ROLE_MODULES, type ModuleKey, type PlanCode } from "@/lib/plans";
+
+export interface Store {
+  id: string;
+  name: string;
+  location: string | null;
+}
+
+interface PlanRow {
+  code: PlanCode;
+  name: string;
+  max_stores: number | null;
+  max_users: number | null;
+  max_products: number | null;
+  max_invoices_month: number | null;
+  modules: ModuleKey[];
+}
+
+export interface OrgContextValue {
+  loading: boolean;
+  error: string | null;
+  userId: string;
+  email: string;
+  fullName: string;
+  isSuperAdmin: boolean;
+  org: {
+    id: string;
+    name: string;
+    plan: PlanCode;
+    effective_plan: PlanCode;
+    billing_cycle: "mensuel" | "annuel";
+    plan_expires_at: string | null;
+    is_trial: boolean;
+    status: "actif" | "suspendu";
+    phone: string | null;
+  } | null;
+  organizations: { id: string; name: string; role: string }[];
+  role: string;
+  plan: PlanRow | null;
+  usage: { stores: number; users: number; products: number; invoices_month: number };
+  stores: Store[];
+  currentStore: Store | null;
+  setCurrentStoreId: (id: string) => void;
+  hasModule: (m: ModuleKey) => boolean;
+  /** Le module est dans le forfait mais pas autorisé pour ce rôle. */
+  roleAllows: (m: ModuleKey) => boolean;
+  canWrite: boolean;
+  isAdmin: boolean;
+  refresh: () => Promise<void>;
+  switchOrganization: (id: string) => Promise<void>;
+}
+
+const OrgContext = createContext<OrgContextValue | null>(null);
+
+const STORE_KEY = "wifacture.store";
+
+export function OrgProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [ctx, setCtx] = useState<any>(null);
+  const [stores, setStores] = useState<Store[]>([]);
+  const [storeId, setStoreId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) {
+      router.replace("/login");
+      return;
+    }
+
+    // Crée l'espace si besoin et accepte les invitations en attente.
+    const ensured = await supabase.rpc("ensure_workspace");
+    if (ensured.error) {
+      setError(
+        ensured.error.message.includes("Could not find the function")
+          ? "La base de données n'est pas encore à jour. Exécutez le fichier supabase_schema.sql dans Supabase."
+          : ensured.error.message,
+      );
+      setLoading(false);
+      return;
+    }
+
+    const [{ data: context, error: ctxError }, { data: storeRows }] = await Promise.all([
+      supabase.rpc("my_context"),
+      supabase.from("stores").select("id, name, location").order("created_at"),
+    ]);
+    if (ctxError) {
+      setError(ctxError.message);
+      setLoading(false);
+      return;
+    }
+    setCtx(context);
+    // Un caissier rattaché à une boutique ne voit que celle-ci.
+    const forced = context?.store_id as string | null;
+    const all = (storeRows ?? []) as Store[];
+    const list = forced && all.some((s) => s.id === forced) ? all.filter((s) => s.id === forced) : all;
+    setStores(list);
+
+    // Boutique courante : celle imposée au caissier, sinon la dernière choisie.
+    const saved = typeof window !== "undefined" ? localStorage.getItem(STORE_KEY) : null;
+    const pick =
+      list.find((s) => s.id === forced) ??
+      list.find((s) => s.id === saved) ??
+      list[0] ??
+      null;
+    setStoreId(pick?.id ?? null);
+    setError(null);
+    setLoading(false);
+  }, [router]);
+
+  useEffect(() => {
+    load();
+    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") router.replace("/login");
+    });
+    return () => sub.subscription.unsubscribe();
+  }, [load, router]);
+
+  const value = useMemo<OrgContextValue>(() => {
+    const plan: PlanRow | null = ctx?.plan ?? null;
+    const role: string = ctx?.role ?? "lecture";
+    const roleModules = ROLE_MODULES[role] ?? [];
+    const roleAllows = (m: ModuleKey) => roleModules === "all" || roleModules.includes(m) || m === "settings";
+    const inPlan = (m: ModuleKey) => (plan?.modules ?? []).includes(m) || MODULE_MIN_PLAN[m] === "gratuit";
+    const currentStore = stores.find((s) => s.id === storeId) ?? null;
+    return {
+      loading,
+      error,
+      userId: ctx?.user_id ?? "",
+      email: ctx?.email ?? "",
+      fullName: ctx?.full_name ?? "",
+      isSuperAdmin: !!ctx?.is_super_admin,
+      org: ctx?.organization ?? null,
+      organizations: ctx?.organizations ?? [],
+      role,
+      plan,
+      usage: ctx?.usage ?? { stores: 0, users: 0, products: 0, invoices_month: 0 },
+      stores,
+      currentStore,
+      setCurrentStoreId: (id: string) => {
+        if (ctx?.store_id && ctx.store_id !== id) return; // caissier rattaché à une boutique
+        setStoreId(id);
+        localStorage.setItem(STORE_KEY, id);
+      },
+      hasModule: inPlan,
+      roleAllows,
+      canWrite: role !== "lecture" && ctx?.organization?.status === "actif",
+      isAdmin: role === "owner" || role === "admin",
+      refresh: load,
+      switchOrganization: async (id: string) => {
+        await supabase.rpc("switch_organization", { p_org: id });
+        localStorage.removeItem(STORE_KEY);
+        await load();
+        router.push("/dashboard");
+      },
+    };
+  }, [ctx, stores, storeId, loading, error, load, router]);
+
+  return <OrgContext.Provider value={value}>{children}</OrgContext.Provider>;
+}
+
+export function useOrg() {
+  const value = useContext(OrgContext);
+  if (!value) throw new Error("useOrg doit être utilisé dans <OrgProvider>");
+  return value;
+}
+
+/** Message lisible pour les erreurs renvoyées par la base. */
+export function friendlyError(message: string | undefined | null): string {
+  if (!message) return "Une erreur est survenue. Réessayez.";
+  if (message.includes("LIMITE_FORFAIT:")) return message.split("LIMITE_FORFAIT:")[1].trim();
+  if (message.includes("row-level security"))
+    return "Action non autorisée : votre rôle ou votre forfait ne le permet pas, ou l'espace est suspendu.";
+  if (message.includes("duplicate key")) return "Cette référence existe déjà dans votre entreprise.";
+  return message;
+}

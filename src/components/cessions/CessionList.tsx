@@ -225,8 +225,8 @@ export function CessionList() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-gray-700">
+        <div className="md:overflow-x-auto">
+          <table className="table-cards w-full text-left text-sm text-gray-700">
             <thead className="bg-gray-50 text-gray-500 font-semibold uppercase text-xs">
               <tr>
                 <th className="py-3 px-4 border-b border-gray-200">Réf / Produit</th>
@@ -277,7 +277,7 @@ export function CessionList() {
                       <div className="text-xs text-gray-500 mt-0.5">Payé: {formatCurrency(cession.paid_amount)}</div>
                     </td>
                     <td className="py-3 px-4 text-right">
-                      <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center justify-end gap-2 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
                         {cession.status === 'En cours' && restToPay > 0 && (
                           <button 
                             onClick={() => setPaymentTarget(cession)}

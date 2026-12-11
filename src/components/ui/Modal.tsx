@@ -1,40 +1,46 @@
 "use client";
 
-import * as React from "react"
-import { X } from "lucide-react"
+import * as React from "react";
+import { X } from "lucide-react";
 
 interface ModalProps {
   isOpen: boolean;
   onClose: () => void;
   title: string;
   children: React.ReactNode;
+  size?: "md" | "lg";
 }
 
-export function Modal({ isOpen, onClose, title, children }: ModalProps) {
+/** Fenêtre : feuille qui monte du bas sur téléphone, boîte centrée sur ordinateur. */
+export function Modal({ isOpen, onClose, title, children, size = "md" }: ModalProps) {
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div 
-        className="fixed inset-0 bg-gray-900/50 backdrop-blur-sm transition-opacity"
-        onClick={onClose}
-      />
-      
-      <div className="relative z-50 w-full max-w-lg bg-white rounded-xl shadow-lg transform transition-all p-6 m-4 max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between mb-5">
-          <h3 className="text-lg font-bold text-gray-900 tracking-tight">{title}</h3>
-          <button 
-            onClick={onClose}
-            className="text-gray-400 hover:text-gray-500 transition-colors p-1 rounded-full hover:bg-gray-100"
-          >
+    <div className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="fixed inset-0 bg-ink/50" onClick={onClose} />
+      <div
+        className={`pb-safe relative z-[101] flex max-h-[92vh] w-full flex-col rounded-t-3xl bg-white shadow-xl sm:m-4 sm:rounded-2xl ${size === "lg" ? "sm:max-w-3xl" : "sm:max-w-lg"}`}
+      >
+        <div className="flex items-center justify-between gap-4 border-b border-gray-100 px-5 py-4">
+          <h3 className="font-display text-lg font-bold text-ink">{title}</h3>
+          <button onClick={onClose} className="rounded-full p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600" aria-label="Fermer">
             <X className="h-5 w-5" />
           </button>
         </div>
-        
-        <div className="mt-2">
-          {children}
-        </div>
+        <div className="overflow-y-auto px-5 py-5">{children}</div>
       </div>
     </div>
-  )
+  );
 }

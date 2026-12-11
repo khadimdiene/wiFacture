@@ -1,0 +1,170 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { LayoutDashboard, MonitorSmartphone, Box, FileText, LayoutGrid, Lock, X, LogOut, ShieldAlert, Headset } from "lucide-react";
+import { supabase } from "@/lib/supabase";
+import { useOrg } from "@/lib/org-context";
+import { whatsappLink } from "@/lib/plans";
+import { cn } from "@/lib/utils";
+import { NAV_SECTIONS, isActive } from "./nav";
+import { OrgSwitcher } from "./Topbar";
+import { PlanBadge } from "./PlanBadge";
+
+const TABS = [
+  { name: "Accueil", href: "/dashboard", icon: LayoutDashboard, module: "dashboard" as const },
+  { name: "Stock", href: "/inventory", icon: Box, module: "inventory" as const },
+  { name: "Caisse", href: "/pos", icon: MonitorSmartphone, module: "pos" as const, primary: true },
+  { name: "Factures", href: "/invoices", icon: FileText, module: "invoices" as const },
+];
+
+/** Barre d'onglets en bas de l'écran + menu « Tout » en grille (téléphone uniquement). */
+export function MobileNav() {
+  const pathname = usePathname();
+  const [open, setOpen] = useState(false);
+  const { roleAllows, hasModule, isSuperAdmin, email, org } = useOrg();
+
+  useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => {
+    document.body.style.overflow = open ? "hidden" : "";
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [open]);
+
+  const tabs = TABS.filter((t) => roleAllows(t.module));
+
+  return (
+    <>
+      <nav
+        className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-gray-200 bg-white md:hidden"
+        aria-label="Navigation principale"
+      >
+        <ul className="flex h-16 items-stretch">
+          {tabs.map((tab) => {
+            const active = isActive(pathname, tab.href);
+            if (tab.primary) {
+              return (
+                <li key={tab.href} className="flex flex-1 items-center justify-center">
+                  <Link
+                    href={tab.href}
+                    className={cn(
+                      "-mt-6 flex h-14 w-14 flex-col items-center justify-center rounded-2xl shadow-lg ring-4 ring-white transition-transform active:scale-95",
+                      active ? "bg-sky-800 text-white" : "bg-wax text-ink",
+                    )}
+                    aria-current={active ? "page" : undefined}
+                  >
+                    <tab.icon className="h-6 w-6" />
+                    <span className="sr-only">{tab.name}</span>
+                  </Link>
+                </li>
+              );
+            }
+            return (
+              <li key={tab.href} className="flex flex-1">
+                <Link
+                  href={tab.href}
+                  className={cn(
+                    "flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium",
+                    active ? "text-sky-700" : "text-gray-500",
+                  )}
+                  aria-current={active ? "page" : undefined}
+                >
+                  <tab.icon className={cn("h-5 w-5", active && "stroke-[2.4]")} />
+                  {tab.name}
+                </Link>
+              </li>
+            );
+          })}
+          <li className="flex flex-1">
+            <button
+              onClick={() => setOpen(true)}
+              className={cn("flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium", open ? "text-sky-700" : "text-gray-500")}
+              aria-expanded={open}
+            >
+              <LayoutGrid className="h-5 w-5" />
+              Tout
+            </button>
+          </li>
+        </ul>
+      </nav>
+
+      {open && (
+        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="Tous les modules">
+          <div className="absolute inset-0 bg-ink/50" onClick={() => setOpen(false)} />
+          <div className="pb-safe absolute inset-x-0 bottom-0 max-h-[88vh] overflow-y-auto rounded-t-3xl bg-white">
+            <div className="sticky top-0 flex items-center justify-between bg-white px-5 pb-2 pt-4">
+              <div className="min-w-0">
+                <p className="truncate font-display text-lg font-bold text-ink">{org?.name}</p>
+                <p className="truncate text-xs text-gray-500">{email}</p>
+              </div>
+              <button onClick={() => setOpen(false)} className="rounded-full bg-gray-100 p-2 text-gray-600" aria-label="Fermer">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 px-5 pb-3">
+              <PlanBadge />
+              <OrgSwitcher />
+            </div>
+
+            {NAV_SECTIONS.map((section) => {
+              const items = section.items.filter((i) => roleAllows(i.module));
+              if (!items.length) return null;
+              return (
+                <section key={section.title} className="px-5 py-3">
+                  <h2 className="mb-2 text-sm font-semibold text-gray-500">{section.title}</h2>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {items.map((item) => {
+                      const locked = !hasModule(item.module);
+                      const active = isActive(pathname, item.href);
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          className={cn(
+                            "relative flex min-h-[5.5rem] flex-col items-center justify-center gap-2 rounded-2xl border p-2 text-center text-xs font-medium leading-tight active:scale-95 transition-transform",
+                            active ? "border-sky-500 bg-sky-50 text-sky-800" : "border-gray-100 bg-gray-50 text-ink",
+                          )}
+                        >
+                          <span className={cn("flex h-10 w-10 items-center justify-center rounded-xl", item.tint)}>
+                            <item.icon className="h-5 w-5" />
+                          </span>
+                          {item.name}
+                          {locked && <Lock className="absolute right-2 top-2 h-3.5 w-3.5 text-gray-400" aria-label="Non inclus dans votre forfait" />}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+
+            <div className="grid grid-cols-2 gap-2.5 px-5 pb-6 pt-2">
+              {isSuperAdmin && (
+                <Link href="/admin" className="col-span-2 flex items-center justify-center gap-2 rounded-xl bg-sky-900 py-3 text-sm font-semibold text-white">
+                  <ShieldAlert className="h-4 w-4" /> Administration de la plateforme
+                </Link>
+              )}
+              <a
+                href={whatsappLink("Bonjour, j'ai besoin d'aide sur WiFacture.")}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center justify-center gap-2 rounded-xl border border-gray-200 py-3 text-sm font-medium text-ink"
+              >
+                <Headset className="h-4 w-4" /> Aide WhatsApp
+              </a>
+              <button
+                onClick={() => supabase.auth.signOut()}
+                className="flex items-center justify-center gap-2 rounded-xl border border-gray-200 py-3 text-sm font-medium text-red-600"
+              >
+                <LogOut className="h-4 w-4" /> Déconnexion
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

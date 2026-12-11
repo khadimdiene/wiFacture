@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { supabase } from "@/lib/supabase";
+import { friendlyError } from "@/lib/org-context";
 import { Wrench, Plus, Search, CheckCircle, Clock, PlayCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -31,29 +33,56 @@ export default function ManufacturingPage() {
     o.product.toLowerCase().includes(search.toLowerCase())
   );
 
-  const handleCreateSubmit = (e: React.FormEvent) => {
+  const fromRow = (r: any): ManufacturingOrder => ({
+    id: r.id,
+    reference: r.reference,
+    product: r.product,
+    quantity: r.quantity,
+    startDate: r.start_date,
+    endDate: r.end_date ?? "",
+    status: r.status,
+    progress: r.progress ?? 0,
+  });
+
+  useEffect(() => {
+    supabase
+      .from("manufacturing_orders")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .then(({ data }) => setOrders((data ?? []).map(fromRow)));
+  }, []);
+
+  const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const newOrder: ManufacturingOrder = {
-      id: Date.now().toString(),
-      reference: `OF-2026-00${orders.length + 1}`,
-      product: form.product,
-      quantity: Number(form.quantity),
-      startDate: new Date().toISOString().split('T')[0],
-      endDate: form.endDate,
-      status: "planifié",
-      progress: 0
-    };
-    setOrders([newOrder, ...orders]);
+    const { data, error } = await supabase
+      .from("manufacturing_orders")
+      .insert({
+        reference: `OF-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}`,
+        product: form.product,
+        quantity: Number(form.quantity),
+        end_date: form.endDate || null,
+      })
+      .select()
+      .single();
+    if (error) return alert(friendlyError(error.message));
+    setOrders([fromRow(data), ...orders]);
     setIsCreateModalOpen(false);
     setForm({ product: "", quantity: "", endDate: "" });
   };
 
+  // Enregistre la progression une fois le curseur relâché (pas à chaque pixel).
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleUpdateProgress = (progress: number) => {
-    if (manageOrder) {
-      const status = progress === 100 ? "terminé" : progress === 0 ? "planifié" : "en cours";
-      setOrders(orders.map(o => o.id === manageOrder.id ? { ...o, progress, status } : o));
-      setManageOrder({ ...manageOrder, progress, status });
-    }
+    if (!manageOrder) return;
+    const status: ManufacturingOrder["status"] = progress === 100 ? "terminé" : progress === 0 ? "planifié" : "en cours";
+    const id = manageOrder.id;
+    setOrders(orders.map(o => o.id === id ? { ...o, progress, status } : o));
+    setManageOrder({ ...manageOrder, progress, status });
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(async () => {
+      const { error } = await supabase.from("manufacturing_orders").update({ progress, status }).eq("id", id);
+      if (error) alert(friendlyError(error.message));
+    }, 400);
   };
 
   return (
@@ -174,8 +203,8 @@ export default function ManufacturingPage() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-gray-700">
+        <div className="md:overflow-x-auto">
+          <table className="table-cards w-full text-left text-sm text-gray-700">
             <thead className="bg-gray-50/75 text-gray-500 font-semibold uppercase tracking-wider text-xs">
               <tr>
                 <th className="py-3.5 px-5 border-b border-gray-200">Référence</th>

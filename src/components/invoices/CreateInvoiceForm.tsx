@@ -12,6 +12,7 @@ import { formatCurrency } from "@/lib/utils";
 import { format } from "date-fns";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { friendlyError } from "@/lib/org-context";
 
 export interface InvoiceItem {
   id: string;
@@ -132,7 +133,7 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
         if (error.code === '23505') {
           alert("Erreur : Ce numéro de document existe déjà. Veuillez utiliser une référence unique pour éviter les doublons.");
         } else {
-          alert("Une erreur est survenue lors de l'enregistrement.");
+          alert(friendlyError(error.message));
         }
       } else {
         setIsDirty(false);
@@ -144,7 +145,7 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
         if (error.code === '23505') {
           alert("Erreur : Ce numéro de document existe déjà. Veuillez utiliser une référence unique pour éviter les doublons.");
         } else {
-          alert("Une erreur est survenue lors de l'enregistrement.");
+          alert(friendlyError(error.message));
         }
       } else if (data) {
         setIsDirty(false);

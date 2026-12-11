@@ -195,8 +195,8 @@ export function InvoiceTable({ invoices: initialInvoices }: InvoiceTableProps) {
         </div>
       </div>
 
-      <div className="overflow-x-auto min-h-[300px]">
-        <table className="w-full text-left text-sm text-gray-700 min-w-[900px]">
+      <div className="md:overflow-x-auto min-h-[300px]">
+        <table className="table-cards w-full text-left text-sm text-gray-700 md:min-w-[900px]">
           <thead className="bg-gray-50/75 text-gray-500 font-semibold uppercase tracking-wider text-xs">
             <tr>
               <th className="py-3.5 px-5 border-b border-gray-200 w-12">

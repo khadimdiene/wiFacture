@@ -32,9 +32,9 @@ export function ConfirmModal({
   }[variant];
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center">
-      <div className="fixed inset-0 bg-gray-900/50 backdrop-blur-sm" onClick={onCancel} />
-      <div className="relative z-[201] w-full max-w-sm bg-white rounded-2xl shadow-2xl p-6 m-4 animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center" role="alertdialog" aria-modal="true" aria-label={title}>
+      <div className="fixed inset-0 bg-ink/50" onClick={onCancel} />
+      <div className="pb-safe relative z-[201] w-full sm:max-w-sm bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl p-6 sm:m-4">
         <div className="flex flex-col items-center text-center space-y-4">
           <div className={`w-14 h-14 rounded-full ${colors.bg} flex items-center justify-center text-2xl`}>
             {colors.icon}
@@ -43,16 +43,16 @@ export function ConfirmModal({
             <h3 className="text-lg font-bold text-gray-900">{title}</h3>
             <p className="text-sm text-gray-500 mt-2 leading-relaxed">{message}</p>
           </div>
-          <div className="flex flex-col sm:flex-row w-full gap-2 mt-2">
+          <div className="flex flex-col-reverse sm:flex-row w-full gap-2 mt-2">
             <button
               onClick={onCancel}
-              className="flex-1 px-4 py-2.5 text-sm font-semibold text-gray-700 bg-white border border-gray-300 rounded-xl hover:bg-gray-50 transition-all duration-200 active:scale-[0.98]"
+              className="flex-1 px-4 py-3 text-sm font-semibold text-gray-700 bg-white border border-gray-300 rounded-xl hover:bg-gray-50 transition-all duration-200 active:scale-[0.98]"
             >
               {cancelLabel}
             </button>
             <button
               onClick={onConfirm}
-              className={`flex-1 px-4 py-2.5 text-sm font-semibold rounded-xl transition-all duration-200 active:scale-[0.98] ${colors.btn}`}
+              className={`flex-1 px-4 py-3 text-sm font-semibold rounded-xl transition-all duration-200 active:scale-[0.98] ${colors.btn}`}
             >
               {confirmLabel}
             </button>

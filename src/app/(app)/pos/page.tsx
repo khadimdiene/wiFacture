@@ -1,437 +1,484 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import { ConfirmModal } from "@/components/ui/ConfirmModal";
-import { Store, MonitorSmartphone, Search, ShoppingCart, Trash2, CreditCard, Banknote, CheckCircle, Receipt, XCircle, Clock } from "lucide-react";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { Search, ShoppingBag, Minus, Plus, Trash2, Printer, CheckCircle2, X, Banknote, Smartphone, CreditCard, RotateCcw } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { useOrg, friendlyError } from "@/lib/org-context";
+import { formatCurrency } from "@/lib/utils";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { EmptyState } from "@/components/ui/EmptyState";
+import type { Product } from "@/lib/types";
 
-interface Product {
-  id: string;
-  name: string;
-  price: number;
-  image?: string;
-  category: string;
-}
+type Method = "Espèces" | "Wave" | "Orange Money" | "Carte";
+const METHODS: { id: Method; icon: typeof Banknote; tone: string }[] = [
+  { id: "Espèces", icon: Banknote, tone: "peer-checked:bg-emerald-600" },
+  { id: "Wave", icon: Smartphone, tone: "peer-checked:bg-[#1dc3f3]" },
+  { id: "Orange Money", icon: Smartphone, tone: "peer-checked:bg-[#ff7900]" },
+  { id: "Carte", icon: CreditCard, tone: "peer-checked:bg-sky-700" },
+];
 
-interface CartItem extends Product {
-  cartQuantity: number;
+interface CartLine {
+  product: Product;
+  qty: number;
 }
 
 interface Sale {
   id: string;
-  time: string;
-  amount: number;
-  method: string;
-  itemsCount: number;
-  status: "Validée" | "Annulée";
+  reference: string;
+  total: number;
+  payment_method: Method;
+  status: "validée" | "annulée";
+  created_at: string;
+  sale_items?: { name: string; quantity: number; unit_price: number; total: number }[];
 }
 
-export default function POSPage() {
-  const [store, setStore] = useState("");
-  const [stores, setStores] = useState<any[]>([]);
-  const [pendingStore, setPendingStore] = useState<string | null>(null);
+export default function PosPage() {
+  const { currentStore, org, canWrite } = useOrg();
+  const [products, setProducts] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [cart, setCart] = useState<CartItem[]>([]);
-  const [paymentMethod, setPaymentMethod] = useState<"Espèces" | "Carte / OM" | null>(null);
-  
-  // Fetch stores
-  useEffect(() => {
-    supabase.from('stores').select('*').then(({ data }) => {
-      if (data && data.length > 0) {
-        setStores(data);
-        setStore(data[0].name);
-      } else {
-        setStores([{ id: 'default', name: 'Boutique Principale (Défaut)' }]);
-        setStore('Boutique Principale (Défaut)');
-      }
-    });
-  }, []);
-  
-  // Historique des ventes du jour
-  const [todaySales, setTodaySales] = useState<Sale[]>([]);
+  const [category, setCategory] = useState("");
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [method, setMethod] = useState<Method>("Espèces");
+  const [cashGiven, setCashGiven] = useState("");
+  const [cartOpen, setCartOpen] = useState(false);
+  const [paying, setPaying] = useState(false);
+  const [error, setError] = useState("");
+  const [lastSale, setLastSale] = useState<Sale | null>(null);
+  const [sales, setSales] = useState<Sale[]>([]);
   const [cancelTarget, setCancelTarget] = useState<Sale | null>(null);
 
-  const [products, setProducts] = useState<Product[]>([]);
-  const filteredProducts = products.filter(p => p.name.toLowerCase().includes(search.toLowerCase()));
+  const loadProducts = useCallback(async () => {
+    if (!currentStore) return;
+    const { data } = await supabase
+      .from("products")
+      .select("*")
+      .eq("store_id", currentStore.id)
+      .eq("is_active", true)
+      .order("name");
+    setProducts((data ?? []) as Product[]);
+    setLoading(false);
+  }, [currentStore]);
 
-  const addToCart = (product: Product) => {
-    setCart(prev => {
-      const existing = prev.find(item => item.id === product.id);
-      if (existing) {
-        return prev.map(item => item.id === product.id ? { ...item, cartQuantity: item.cartQuantity + 1 } : item);
-      }
-      return [...prev, { ...product, cartQuantity: 1 }];
+  const loadSales = useCallback(async () => {
+    if (!currentStore) return;
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const { data } = await supabase
+      .from("sales")
+      .select("id, reference, total, payment_method, status, created_at, sale_items(name, quantity, unit_price, total)")
+      .eq("store_id", currentStore.id)
+      .gte("created_at", start.toISOString())
+      .order("created_at", { ascending: false });
+    setSales((data ?? []) as Sale[]);
+  }, [currentStore]);
+
+  useEffect(() => {
+    setCart([]);
+    setLoading(true);
+    loadProducts();
+    loadSales();
+  }, [loadProducts, loadSales]);
+
+  const categories = useMemo(() => Array.from(new Set(products.map((p) => p.category).filter(Boolean))) as string[], [products]);
+  const visible = products.filter(
+    (p) =>
+      (!category || p.category === category) &&
+      (!search || p.name.toLowerCase().includes(search.toLowerCase()) || (p.sku ?? "").toLowerCase() === search.toLowerCase()),
+  );
+
+  const qtyInCart = (id: string) => cart.find((l) => l.product.id === id)?.qty ?? 0;
+  const available = (p: Product) => (p.track_stock ? p.stock - qtyInCart(p.id) : Infinity);
+  const total = cart.reduce((s, l) => s + l.product.price * l.qty, 0);
+  const itemsCount = cart.reduce((s, l) => s + l.qty, 0);
+  const change = method === "Espèces" && cashGiven ? Number(cashGiven) - total : null;
+  const todayTotal = sales.filter((s) => s.status === "validée").reduce((s, x) => s + Number(x.total), 0);
+
+  const add = (p: Product) => {
+    if (available(p) <= 0) return;
+    setCart((c) => {
+      const line = c.find((l) => l.product.id === p.id);
+      return line ? c.map((l) => (l.product.id === p.id ? { ...l, qty: l.qty + 1 } : l)) : [...c, { product: p, qty: 1 }];
     });
   };
-
-  const removeFromCart = (id: string) => {
-    setCart(prev => prev.filter(item => item.id !== id));
+  const setQty = (id: string, qty: number) => {
+    setCart((c) =>
+      qty <= 0
+        ? c.filter((l) => l.product.id !== id)
+        : c.map((l) => (l.product.id === id ? { ...l, qty: l.product.track_stock ? Math.min(qty, l.product.stock) : qty } : l)),
+    );
   };
 
-  const updateQuantity = (id: string, qty: number) => {
-    if (qty <= 0) {
-      removeFromCart(id);
-      return;
-    }
-    setCart(prev => prev.map(item => item.id === id ? { ...item, cartQuantity: qty } : item));
-  };
-
-  const cartTotal = cart.reduce((sum, item) => sum + (item.price * item.cartQuantity), 0);
-
-  const handleCheckout = () => {
-    if (cart.length === 0 || !paymentMethod) return;
-    
-    // Ajouter à la liste des ventes du jour
-    const newSale: Sale = {
-      id: Date.now().toString(),
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      amount: cartTotal,
-      method: paymentMethod,
-      itemsCount: cart.reduce((sum, item) => sum + item.cartQuantity, 0),
-      status: "Validée"
+  const checkout = async () => {
+    if (!currentStore || cart.length === 0) return;
+    setPaying(true);
+    setError("");
+    const { data, error: err } = await supabase.rpc("pos_checkout", {
+      p_store_id: currentStore.id,
+      p_payment_method: method,
+      p_items: cart.map((l) => ({ product_id: l.product.id, quantity: l.qty })),
+    });
+    setPaying(false);
+    if (err) return setError(friendlyError(err.message));
+    const sale: Sale = {
+      ...(data as Sale),
+      sale_items: cart.map((l) => ({ name: l.product.name, quantity: l.qty, unit_price: l.product.price, total: l.product.price * l.qty })),
     };
-    
-    setTodaySales([newSale, ...todaySales]);
-    
-    // Receipt Printing
-    const receiptWindow = window.open("", "_blank");
-    if (receiptWindow) {
-      receiptWindow.document.write(`
-        <html><head><title>Ticket de caisse</title>
-        <style>body { font-family: monospace; width: 300px; margin: 0 auto; }</style>
-        </head><body>
-        <h2 style="text-align: center;">${store}</h2>
-        <p style="text-align: center;">Ticket du ${newSale.time}</p>
-        <hr/>
-        ${cart.map(item => `
-          <div style="display: flex; justify-content: space-between;">
-            <span>${item.name} x${item.cartQuantity}</span>
-            <span>${item.price * item.cartQuantity}</span>
-          </div>
-        `).join('')}
-        <hr/>
-        <h3>Total: ${cartTotal} FCFA</h3>
-        <p>Paiement: ${paymentMethod}</p>
-        <p style="text-align: center;">Merci de votre visite !</p>
-        </body></html>
-      `);
-      setTimeout(() => receiptWindow.print(), 500);
-    }
-    
+    setLastSale(sale);
     setCart([]);
-    setPaymentMethod(null);
+    setCashGiven("");
+    setCartOpen(false);
+    loadProducts();
+    loadSales();
   };
 
-  const confirmCancelSale = () => {
-    if (cancelTarget) {
-      setTodaySales(todaySales.map(s => s.id === cancelTarget.id ? { ...s, status: "Annulée" } : s));
-      setCancelTarget(null);
-    }
+  const cancelSale = async () => {
+    if (!cancelTarget) return;
+    const { error: err } = await supabase.rpc("pos_cancel_sale", { p_sale_id: cancelTarget.id });
+    setCancelTarget(null);
+    if (err) return alert(friendlyError(err.message));
+    loadProducts();
+    loadSales();
   };
 
-  const handleStoreChangeRequest = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    setPendingStore(e.target.value);
-  };
+  const printTicket = (sale: Sale) => printReceipt(sale, org?.name ?? "WiFacture", currentStore?.name ?? "");
 
-  const confirmStoreChange = () => {
-    if (pendingStore) {
-      setStore(pendingStore);
-      setCart([]); // vider le panier quand on change de boutique
-      setPendingStore(null);
-    }
-  };
+  if (!currentStore) {
+    return (
+      <EmptyState
+        title="Aucune boutique"
+        text="Créez une boutique dans les paramètres pour commencer à encaisser."
+        action={<Link href="/settings?tab=stores" className="font-semibold text-sky-700 underline">Créer une boutique</Link>}
+      />
+    );
+  }
+
+  const cartPanel = (
+    <CartPanel
+      cart={cart}
+      total={total}
+      method={method}
+      setMethod={setMethod}
+      cashGiven={cashGiven}
+      setCashGiven={setCashGiven}
+      change={change}
+      setQty={setQty}
+      onCheckout={checkout}
+      paying={paying}
+      error={error}
+      canWrite={canWrite}
+    />
+  );
 
   return (
-    <div className="min-h-[calc(100vh-100px)] flex flex-col space-y-4">
-      {/* Modale de changement de boutique */}
-      <ConfirmModal
-        isOpen={!!pendingStore}
-        title="Changer de boutique"
-        message="Voulez-vous vraiment basculer vers une autre boutique ? Le panier actuel sera vidé."
-        confirmLabel="Oui, basculer"
-        cancelLabel="Annuler"
-        variant="warning"
-        onConfirm={confirmStoreChange}
-        onCancel={() => setPendingStore(null)}
-      />
+    <div className={`lg:grid lg:grid-cols-[1fr_380px] lg:gap-6 ${cart.length ? "pb-20 lg:pb-0" : ""}`}>
+      {/* Produits */}
+      <section className="min-w-0 space-y-4">
+        <div className="flex items-center justify-between gap-3 rounded-2xl bg-sky-900 px-4 py-3 text-white">
+          <div className="min-w-0">
+            <p className="truncate text-xs text-sky-300">{currentStore.name} · aujourd'hui</p>
+            <p className="font-display text-xl font-bold">{formatCurrency(todayTotal)}</p>
+          </div>
+          <p className="shrink-0 text-right text-xs text-sky-200">
+            {sales.filter((s) => s.status === "validée").length} vente(s)
+          </p>
+        </div>
 
-      {/* Modale d'annulation de vente */}
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Chercher un produit ou scanner un code"
+            className="h-12 w-full rounded-xl border border-gray-200 bg-white pl-9 pr-3 text-base focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-100"
+          />
+        </div>
+
+        {categories.length > 0 && (
+          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 hide-scrollbar sm:mx-0 sm:px-0">
+            {["", ...categories].map((c) => (
+              <button
+                key={c || "all"}
+                onClick={() => setCategory(c)}
+                className={`h-10 shrink-0 rounded-full px-4 text-sm font-medium ${category === c ? "bg-sky-800 text-white" : "border border-gray-200 bg-white text-ink"}`}
+              >
+                {c || "Tout"}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {loading ? (
+          <p className="py-16 text-center text-sm text-gray-500">Chargement des produits…</p>
+        ) : products.length === 0 ? (
+          <EmptyState
+            title="Aucun produit à vendre"
+            text="Ajoutez vos produits dans le stock de cette boutique : ils s'afficheront ici."
+            action={<Link href="/inventory" className="inline-flex rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white">Ajouter des produits</Link>}
+          />
+        ) : (
+          <ul className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4">
+            {visible.map((p) => {
+              const left = available(p);
+              const inCart = qtyInCart(p.id);
+              const out = left <= 0;
+              return (
+                <li key={p.id}>
+                  <button
+                    onClick={() => add(p)}
+                    disabled={out || !canWrite}
+                    className={`relative flex h-full min-h-[6.5rem] w-full flex-col justify-between rounded-2xl border bg-white p-3 text-left transition-transform active:scale-[0.97] ${
+                      inCart ? "border-sky-500 ring-2 ring-sky-100" : "border-gray-200"
+                    } ${out ? "opacity-50" : ""}`}
+                  >
+                    {inCart > 0 && (
+                      <span className="absolute -right-1.5 -top-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-sky-700 px-1.5 text-xs font-bold text-white">
+                        {inCart}
+                      </span>
+                    )}
+                    <span className="line-clamp-2 text-sm font-semibold leading-snug text-ink">{p.name}</span>
+                    <span className="mt-2 flex items-end justify-between gap-1">
+                      <span className="font-display text-base font-bold text-ink">{formatCurrency(p.price)}</span>
+                      {p.track_stock && (
+                        <span className={`text-[11px] font-medium ${out ? "text-red-600" : left <= p.min_stock ? "text-amber-700" : "text-gray-400"}`}>
+                          {out ? "Rupture" : `${left} dispo`}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        <TodaySales sales={sales} onPrint={printTicket} onCancel={setCancelTarget} canWrite={canWrite} />
+      </section>
+
+      {/* Panier — colonne fixe sur ordinateur */}
+      <aside className="hidden lg:block">
+        <div className="sticky top-24 rounded-2xl border border-gray-200 bg-white">{cartPanel}</div>
+      </aside>
+
+      {/* Panier — barre + feuille sur téléphone */}
+      {cart.length > 0 && !cartOpen && (
+        <div className="fixed inset-x-0 bottom-[4.5rem] z-30 px-3 pb-[env(safe-area-inset-bottom)] lg:hidden">
+          <button
+            onClick={() => setCartOpen(true)}
+            className="flex h-14 w-full items-center justify-between rounded-2xl bg-sky-900 px-4 text-white shadow-xl"
+          >
+            <span className="flex items-center gap-2 text-sm font-medium">
+              <ShoppingBag className="h-5 w-5" /> {itemsCount} article{itemsCount > 1 ? "s" : ""}
+            </span>
+            <span className="font-display text-lg font-bold">{formatCurrency(total)}</span>
+          </button>
+        </div>
+      )}
+      {cartOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Panier">
+          <div className="absolute inset-0 bg-ink/50" onClick={() => setCartOpen(false)} />
+          <div className="pb-safe absolute inset-x-0 bottom-0 max-h-[92vh] overflow-y-auto rounded-t-3xl bg-white">
+            <button onClick={() => setCartOpen(false)} className="absolute right-4 top-4 rounded-full bg-gray-100 p-2" aria-label="Fermer le panier">
+              <X className="h-5 w-5" />
+            </button>
+            {cartPanel}
+          </div>
+        </div>
+      )}
+
+      {/* Vente validée */}
+      {lastSale && (
+        <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label="Vente enregistrée">
+          <div className="absolute inset-0 bg-ink/60" onClick={() => setLastSale(null)} />
+          <div className="pb-safe relative w-full max-w-sm rounded-t-3xl bg-white p-6 text-center sm:rounded-3xl">
+            <CheckCircle2 className="mx-auto h-12 w-12 text-cash" />
+            <p className="mt-3 font-display text-2xl font-bold text-ink">{formatCurrency(Number(lastSale.total))}</p>
+            <p className="text-sm text-gray-500">
+              Encaissé en {lastSale.payment_method} · ticket {lastSale.reference}
+            </p>
+            <div className="mt-6 grid grid-cols-2 gap-2">
+              <button onClick={() => printTicket(lastSale)} className="flex h-12 items-center justify-center gap-2 rounded-xl border border-gray-200 text-sm font-semibold text-ink">
+                <Printer className="h-4 w-4" /> Imprimer
+              </button>
+              <button onClick={() => setLastSale(null)} className="h-12 rounded-xl bg-wax text-sm font-semibold text-ink hover:bg-wax-dark">
+                Nouvelle vente
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ConfirmModal
         isOpen={!!cancelTarget}
-        title="Annuler la vente"
-        message={`Êtes-vous sûr de vouloir annuler cette vente de ${cancelTarget ? formatCurrency(cancelTarget.amount) : ''} ?`}
-        confirmLabel="Oui, Annuler"
-        cancelLabel="Retour"
-        variant="danger"
-        onConfirm={confirmCancelSale}
+        title="Annuler cette vente ?"
+        message={`La vente ${cancelTarget?.reference} de ${cancelTarget ? formatCurrency(Number(cancelTarget.total)) : ""} sera annulée et les articles remis en stock.`}
+        confirmLabel="Annuler la vente"
+        cancelLabel="Garder"
+        onConfirm={cancelSale}
         onCancel={() => setCancelTarget(null)}
       />
-
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-center gap-4 bg-white p-4 rounded-xl shadow-sm border border-gray-200 shrink-0">
-        <h1 className="text-xl font-bold text-gray-900 tracking-tight flex items-center gap-2">
-          <MonitorSmartphone className="h-6 w-6 text-sky-500" />
-          Caisse - POS
-        </h1>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 bg-gray-50 rounded-lg p-1 border border-gray-200 w-64">
-            <Store className="h-4 w-4 text-gray-500 ml-2 shrink-0" />
-            <select 
-              value={store} 
-              onChange={handleStoreChangeRequest} 
-              className="border-none bg-transparent font-medium text-gray-700 h-8 py-0 focus:ring-0 w-full outline-none"
-            >
-              <option value="" disabled>Sélectionnez une boutique</option>
-              {stores.map(s => (
-                <option key={s.id} value={s.name}>{s.name}</option>
-              ))}
-            </select>
-          </div>
-        </div>
-      </div>
-
-      <div className="flex flex-col lg:flex-row gap-4 flex-1">
-        
-        {/* Left: Products Grid */}
-        <div className="flex-1 flex flex-col bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden min-h-[300px]">
-          <div className="p-4 border-b border-gray-200 shrink-0">
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-              <Input 
-                placeholder="Rechercher un produit (code barre ou nom)..." 
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="pl-9 h-12 text-lg bg-gray-50 focus:bg-white transition-colors"
-              />
-            </div>
-          </div>
-          <div className="p-4 overflow-y-auto flex-1">
-            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-4">
-              {filteredProducts.map(product => (
-                <div 
-                  key={product.id}
-                  onClick={() => addToCart(product)}
-                  className="bg-white border border-gray-200 rounded-xl p-4 cursor-pointer hover:border-sky-400 hover:shadow-md transition-all active:scale-95 group flex flex-col h-32 justify-between"
-                >
-                  <div className="text-xs font-semibold text-sky-600 bg-sky-50 self-start px-2 py-0.5 rounded-md mb-2">
-                    {product.category}
-                  </div>
-                  <h3 className="text-sm font-bold text-gray-900 leading-tight group-hover:text-sky-600 transition-colors line-clamp-2">
-                    {product.name}
-                  </h3>
-                  <p className="text-sky-600 font-bold mt-2">{formatCurrency(product.price)}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Middle: Cart Panel */}
-        <div className="w-full lg:w-[350px] flex flex-col bg-white border border-gray-200 rounded-xl shadow-sm shrink-0 min-h-[400px]">
-          <div className="p-4 border-b border-gray-200 bg-gray-50 flex items-center justify-between shrink-0">
-            <h2 className="font-bold text-gray-900 flex items-center gap-2">
-              <ShoppingCart className="h-5 w-5" /> Panier Actuel
-            </h2>
-            <span className="bg-sky-100 text-sky-700 text-xs font-bold px-2.5 py-1 rounded-full">
-              {cart.length} articles
-            </span>
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-gray-50/30">
-            {cart.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-gray-400">
-                <ShoppingCart className="h-12 w-12 mb-2 opacity-50" />
-                <p>Le panier est vide</p>
-              </div>
-            ) : (
-              cart.map(item => (
-                <div key={item.id} className="bg-white border border-gray-200 p-3 rounded-lg flex items-center justify-between group">
-                  <div className="flex-1 pr-2">
-                    <p className="text-sm font-bold text-gray-900 line-clamp-1">{item.name}</p>
-                    <p className="text-xs text-gray-500 font-medium">{formatCurrency(item.price)}</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="flex items-center bg-gray-100 rounded-md border border-gray-200">
-                      <button 
-                        onClick={() => updateQuantity(item.id, item.cartQuantity - 1)}
-                        className="px-2 py-1 text-gray-600 hover:text-gray-900 hover:bg-gray-200 rounded-l-md transition-colors"
-                      >-</button>
-                      <span className="w-8 text-center text-sm font-bold text-gray-900">{item.cartQuantity}</span>
-                      <button 
-                        onClick={() => updateQuantity(item.id, item.cartQuantity + 1)}
-                        className="px-2 py-1 text-gray-600 hover:text-gray-900 hover:bg-gray-200 rounded-r-md transition-colors"
-                      >+</button>
-                    </div>
-                    <button 
-                      onClick={() => removeFromCart(item.id)}
-                      className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-md transition-colors opacity-0 group-hover:opacity-100"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-
-          {/* Payment Selection */}
-          <div className="p-4 border-t border-gray-200 bg-white shrink-0">
-            <div className="flex justify-between items-center mb-4">
-              <span className="text-gray-500 font-medium">Total TTC</span>
-              <span className="text-2xl font-bold text-gray-900">{formatCurrency(cartTotal)}</span>
-            </div>
-            
-            <p className="text-xs font-semibold text-gray-500 uppercase mb-2">Moyen de paiement</p>
-            <div className="grid grid-cols-2 gap-2 mb-4">
-              <Button 
-                variant={paymentMethod === "Espèces" ? "default" : "outline"} 
-                className={`gap-2 h-12 ${paymentMethod === "Espèces" ? "bg-sky-600 hover:bg-sky-700" : "bg-gray-50 text-gray-700"}`} 
-                onClick={() => setPaymentMethod("Espèces")} 
-                disabled={cart.length === 0}
-              >
-                <Banknote className="h-4 w-4" /> Espèces
-              </Button>
-              <Button 
-                variant={paymentMethod === "Carte / OM" ? "default" : "outline"} 
-                className={`gap-2 h-12 ${paymentMethod === "Carte / OM" ? "bg-sky-600 hover:bg-sky-700" : "bg-gray-50 text-gray-700"}`} 
-                onClick={() => setPaymentMethod("Carte / OM")} 
-                disabled={cart.length === 0}
-              >
-                <CreditCard className="h-4 w-4" /> Carte / OM
-              </Button>
-            </div>
-            
-            <Button 
-              className="w-full h-14 text-lg gap-2 bg-green-500 hover:bg-green-600 shadow-md hover:shadow-lg transition-all" 
-              onClick={handleCheckout} 
-              disabled={cart.length === 0 || !paymentMethod}
-            >
-              <CheckCircle className="h-5 w-5" /> Encaisser
-            </Button>
-          </div>
-        </div>
-
-        {/* Right: TPE Receipt Preview */}
-        <div className="w-full lg:w-[320px] flex flex-col bg-gray-100 rounded-xl shadow-inner border border-gray-200 overflow-hidden shrink-0 min-h-[400px]">
-          <div className="p-4 bg-gray-200 border-b border-gray-300 flex items-center gap-2">
-            <Receipt className="h-5 w-5 text-gray-600" />
-            <h2 className="font-bold text-gray-800">Aperçu Ticket TPE</h2>
-          </div>
-          
-          <div className="flex-1 overflow-y-auto p-4 flex justify-center">
-            {/* Ticket TPE Paper */}
-            <div className="bg-white w-full max-w-[280px] min-h-full p-4 shadow-sm text-sm font-mono text-gray-800" style={{ backgroundImage: "repeating-linear-gradient(transparent, transparent 2px, #f9fafb 2px, #f9fafb 4px)" }}>
-              <div className="text-center mb-4 border-b border-dashed border-gray-400 pb-4">
-                <h3 className="font-bold text-lg mb-1">WiFacture</h3>
-                <p className="text-xs text-gray-500">{store}</p>
-                <p className="text-xs text-gray-500">{formatDate(new Date().toISOString().split('T')[0])}</p>
-              </div>
-              
-              <div className="space-y-2 mb-4">
-                {cart.length === 0 ? (
-                  <p className="text-xs text-center text-gray-400 italic">Ticket vide</p>
-                ) : (
-                  cart.map(item => (
-                    <div key={item.id} className="flex justify-between text-xs">
-                      <div className="flex-1 pr-2">
-                        <p className="font-bold">{item.cartQuantity}x {item.name.substring(0, 15)}...</p>
-                      </div>
-                      <div className="text-right whitespace-nowrap">
-                        {formatCurrency(item.price * item.cartQuantity)}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              {cart.length > 0 && (
-                <div className="border-t border-dashed border-gray-400 pt-2 mb-4">
-                  <div className="flex justify-between font-bold text-sm">
-                    <span>TOTAL TTC</span>
-                    <span>{formatCurrency(cartTotal)}</span>
-                  </div>
-                  {paymentMethod && (
-                    <div className="flex justify-between text-xs text-gray-500 mt-1">
-                      <span>Paiement</span>
-                      <span>{paymentMethod}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="text-center text-xs text-gray-500 mt-6 pt-4 border-t border-dashed border-gray-400">
-                <p>Merci de votre visite !</p>
-                <p className="mt-1 text-[10px]">Propulsé par WiFacture</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-      </div>
-
-      {/* Ventes du jour */}
-      <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden shrink-0 mt-4">
-        <div className="p-4 border-b border-gray-200 flex items-center justify-between">
-          <h2 className="font-bold text-gray-900 flex items-center gap-2">
-            <Clock className="h-5 w-5 text-sky-500" />
-            Historique des Ventes (Aujourd'hui)
-          </h2>
-          <span className="bg-sky-50 text-sky-600 text-xs font-bold px-2 py-1 rounded-md">
-            {todaySales.filter(s => s.status === 'Validée').length} ventes
-          </span>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-gray-50 text-gray-500 font-semibold uppercase text-xs">
-              <tr>
-                <th className="py-3 px-4">Heure</th>
-                <th className="py-3 px-4">Méthode</th>
-                <th className="py-3 px-4">Articles</th>
-                <th className="py-3 px-4">Montant</th>
-                <th className="py-3 px-4">Statut</th>
-                <th className="py-3 px-4 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {todaySales.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-6 text-center text-gray-400 italic">Aucune vente pour le moment.</td>
-                </tr>
-              ) : (
-                todaySales.map(sale => (
-                  <tr key={sale.id} className="hover:bg-gray-50">
-                    <td className="py-3 px-4 font-medium text-gray-700">{sale.time}</td>
-                    <td className="py-3 px-4 text-gray-600">{sale.method}</td>
-                    <td className="py-3 px-4 text-gray-600">{sale.itemsCount} article(s)</td>
-                    <td className="py-3 px-4 font-bold text-gray-900">{formatCurrency(sale.amount)}</td>
-                    <td className="py-3 px-4">
-                      <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-bold ${
-                        sale.status === 'Validée' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
-                      }`}>
-                        {sale.status}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      {sale.status === 'Validée' && (
-                        <button 
-                          onClick={() => setCancelTarget(sale)}
-                          className="text-red-500 hover:text-red-700 text-xs font-bold bg-red-50 px-2 py-1 rounded-md hover:bg-red-100 transition-colors"
-                        >
-                          Annuler
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
     </div>
   );
+}
+
+function CartPanel(props: {
+  cart: CartLine[];
+  total: number;
+  method: Method;
+  setMethod: (m: Method) => void;
+  cashGiven: string;
+  setCashGiven: (v: string) => void;
+  change: number | null;
+  setQty: (id: string, q: number) => void;
+  onCheckout: () => void;
+  paying: boolean;
+  error: string;
+  canWrite: boolean;
+}) {
+  const { cart, total, method, setMethod, cashGiven, setCashGiven, change, setQty, onCheckout, paying, error, canWrite } = props;
+  return (
+    <div className="p-5">
+      <h2 className="font-display text-lg font-bold text-ink">Panier</h2>
+      {cart.length === 0 ? (
+        <p className="py-10 text-center text-sm text-gray-500">Touchez un produit pour l'ajouter.</p>
+      ) : (
+        <ul className="mt-3 divide-y divide-gray-100">
+          {cart.map((l) => (
+            <li key={l.product.id} className="flex items-center gap-3 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-ink">{l.product.name}</p>
+                <p className="text-xs text-gray-500">{formatCurrency(l.product.price)} l'unité</p>
+              </div>
+              <div className="flex items-center rounded-xl border border-gray-200">
+                <button onClick={() => setQty(l.product.id, l.qty - 1)} className="flex h-9 w-9 items-center justify-center text-gray-600" aria-label="Retirer un">
+                  {l.qty === 1 ? <Trash2 className="h-4 w-4 text-red-500" /> : <Minus className="h-4 w-4" />}
+                </button>
+                <span className="w-7 text-center text-sm font-bold">{l.qty}</span>
+                <button onClick={() => setQty(l.product.id, l.qty + 1)} className="flex h-9 w-9 items-center justify-center text-gray-600" aria-label="Ajouter un">
+                  <Plus className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="w-20 text-right text-sm font-bold text-ink">{formatCurrency(l.product.price * l.qty)}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="mt-4 flex items-baseline justify-between border-t border-dashed border-gray-300 pt-4">
+        <span className="text-sm text-gray-500">Total</span>
+        <span className="font-display text-3xl font-bold text-ink">{formatCurrency(total)}</span>
+      </div>
+
+      <fieldset className="mt-4">
+        <legend className="mb-2 text-sm font-medium text-gray-600">Paiement</legend>
+        <div className="grid grid-cols-2 gap-2">
+          {METHODS.map((m) => (
+            <label key={m.id} className="relative">
+              <input type="radio" name="method" className="peer sr-only" checked={method === m.id} onChange={() => setMethod(m.id)} />
+              <span
+                className={`flex h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-gray-200 text-sm font-semibold text-ink peer-checked:border-transparent peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-sky-400 ${m.tone}`}
+              >
+                <m.icon className="h-4 w-4" /> {m.id}
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      {method === "Espèces" && cart.length > 0 && (
+        <div className="mt-4 grid grid-cols-2 items-end gap-3">
+          <label className="space-y-1.5">
+            <span className="text-sm font-medium text-gray-600">Montant reçu</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              value={cashGiven}
+              onChange={(e) => setCashGiven(e.target.value)}
+              placeholder={String(total)}
+              className="h-12 w-full rounded-xl border border-gray-200 px-3 text-base focus:border-sky-500 focus:outline-none"
+            />
+          </label>
+          <div className="rounded-xl bg-gray-50 px-3 py-2">
+            <p className="text-xs text-gray-500">Monnaie à rendre</p>
+            <p className={`font-display text-lg font-bold ${change !== null && change < 0 ? "text-red-600" : "text-cash"}`}>
+              {change === null ? "—" : formatCurrency(change)}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {error && <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+
+      <button
+        onClick={onCheckout}
+        disabled={cart.length === 0 || paying || !canWrite || (change !== null && change < 0)}
+        className="mt-5 h-14 w-full rounded-2xl bg-cash text-lg font-bold text-white shadow-sm transition-transform active:scale-[0.98] disabled:opacity-40"
+      >
+        {paying ? "Encaissement…" : `Encaisser ${total ? formatCurrency(total) : ""}`}
+      </button>
+    </div>
+  );
+}
+
+function TodaySales({ sales, onPrint, onCancel, canWrite }: { sales: Sale[]; onPrint: (s: Sale) => void; onCancel: (s: Sale) => void; canWrite: boolean }) {
+  if (sales.length === 0) return null;
+  return (
+    <section className="pt-4">
+      <h2 className="mb-2 font-display text-lg font-bold text-ink">Ventes du jour</h2>
+      <ul className="divide-y divide-gray-100 rounded-2xl border border-gray-200 bg-white">
+        {sales.map((s) => (
+          <li key={s.id} className="flex items-center gap-3 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <p className={`text-sm font-semibold ${s.status === "annulée" ? "text-gray-400 line-through" : "text-ink"}`}>
+                {formatCurrency(Number(s.total))}
+              </p>
+              <p className="truncate text-xs text-gray-500">
+                {new Date(s.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} · {s.payment_method} ·{" "}
+                {(s.sale_items ?? []).reduce((n, i) => n + i.quantity, 0)} article(s)
+                {s.status === "annulée" && " · annulée"}
+              </p>
+            </div>
+            <button onClick={() => onPrint(s)} className="rounded-lg p-2 text-gray-500 hover:bg-gray-50" aria-label="Imprimer le ticket">
+              <Printer className="h-4 w-4" />
+            </button>
+            {canWrite && s.status === "validée" && (
+              <button onClick={() => onCancel(s)} className="rounded-lg p-2 text-red-500 hover:bg-red-50" aria-label="Annuler la vente">
+                <RotateCcw className="h-4 w-4" />
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function escapeHtml(s: string) {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
+function printReceipt(sale: Sale, company: string, store: string) {
+  const w = window.open("", "_blank", "width=380,height=640");
+  if (!w) return;
+  const fmt = (n: number) => `${Number(n).toLocaleString("fr-FR")} F`;
+  const lines = (sale.sale_items ?? [])
+    .map(
+      (i) =>
+        `<tr><td>${i.quantity} × ${escapeHtml(i.name)}</td><td style="text-align:right">${fmt(i.total)}</td></tr>`,
+    )
+    .join("");
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Ticket ${escapeHtml(sale.reference)}</title>
+    <style>body{font-family:ui-monospace,Menlo,Consolas,monospace;width:280px;margin:0 auto;padding:12px;font-size:12px}
+    h1{font-size:15px;text-align:center;margin:0}p{margin:2px 0;text-align:center}table{width:100%;border-collapse:collapse;margin:10px 0}
+    td{padding:3px 0;vertical-align:top}hr{border:0;border-top:1px dashed #000}.t{font-size:15px;font-weight:bold}</style></head><body>
+    <h1>${escapeHtml(company)}</h1><p>${escapeHtml(store)}</p>
+    <p>${new Date(sale.created_at).toLocaleString("fr-FR")}</p><p>Ticket ${escapeHtml(sale.reference)}</p><hr/>
+    <table>${lines}</table><hr/>
+    <table><tr class="t"><td>TOTAL</td><td style="text-align:right">${fmt(sale.total)}</td></tr>
+    <tr><td>Paiement</td><td style="text-align:right">${escapeHtml(sale.payment_method)}</td></tr></table>
+    ${sale.status === "annulée" ? "<p><b>VENTE ANNULÉE</b></p>" : ""}
+    <hr/><p>Merci de votre visite</p><p style="font-size:10px">WiFacture</p>
+    <script>window.onload=()=>{window.print()}</script></body></html>`);
+  w.document.close();
 }

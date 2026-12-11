@@ -32,3 +32,17 @@ export interface Invoice {
   status: InvoiceStatus;
   items: InvoiceItem[];
 }
+
+export interface Product {
+  id: string;
+  store_id: string;
+  name: string;
+  sku: string | null;
+  category: string | null;
+  price: number;
+  cost_price: number;
+  stock: number;
+  min_stock: number;
+  track_stock: boolean;
+  is_active: boolean;
+}

@@ -1,370 +1,488 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { Settings, CheckCircle, AlertTriangle, Building, CreditCard, Users, FileText, Upload, X, ImageIcon } from "lucide-react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Building, Store as StoreIcon, CreditCard, Users, Upload, X, ImageIcon, CheckCircle2, Pencil, Trash2, Plus, Check } from "lucide-react";
+import { supabase } from "@/lib/supabase";
+import { useOrg, friendlyError } from "@/lib/org-context";
+import { PLANS, planByCode, whatsappLink, formatFcfa, TRIAL_DAYS } from "@/lib/plans";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Label } from "@/components/ui/Label";
-import { supabase } from "@/lib/supabase";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+
+const TABS = [
+  { id: "company", label: "Entreprise", icon: Building },
+  { id: "stores", label: "Boutiques", icon: StoreIcon },
+  { id: "billing", label: "Abonnement", icon: CreditCard },
+] as const;
+type Tab = (typeof TABS)[number]["id"];
 
 export default function SettingsPage() {
-  const [isDirty, setIsDirty] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [showUnsaved, setShowUnsaved] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState("company");
-  const [settingsId, setSettingsId] = useState<string | null>(null);
-  const [logoUploading, setLogoUploading] = useState(false);
-  const logoInputRef = useRef<HTMLInputElement>(null);
+  return (
+    <Suspense fallback={null}>
+      <SettingsContent />
+    </Suspense>
+  );
+}
 
-  const [form, setForm] = useState({
-    legal_name: "",
-    logo_url: "",
-    ninea: "",
-    rccm: "",
-    social_address: "",
-    email: "",
-    pro_phone: "",
-    region: "Dakar",
-    currency: "XOF",
-    invoice_template: "Standard"
-  });
+function SettingsContent() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const initial = (params.get("tab") as Tab) ?? "company";
+  const [tab, setTab] = useState<Tab>(TABS.some((t) => t.id === initial) ? initial : "company");
+
+  const select = (id: Tab) => {
+    setTab(id);
+    router.replace(`/settings?tab=${id}`, { scroll: false });
+  };
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-5">
+      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 hide-scrollbar sm:mx-0 sm:px-0" role="tablist">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => select(t.id)}
+            className={`flex h-10 shrink-0 items-center gap-2 rounded-full px-4 text-sm font-medium ${
+              tab === t.id ? "bg-sky-800 text-white" : "border border-gray-200 bg-white text-ink"
+            }`}
+          >
+            <t.icon className="h-4 w-4" /> {t.label}
+          </button>
+        ))}
+        <Link href="/hr" className="flex h-10 shrink-0 items-center gap-2 rounded-full border border-gray-200 bg-white px-4 text-sm font-medium text-ink">
+          <Users className="h-4 w-4" /> Équipe
+        </Link>
+      </div>
+
+      {tab === "company" && <CompanyTab />}
+      {tab === "stores" && <StoresTab />}
+      {tab === "billing" && <BillingTab />}
+    </div>
+  );
+}
+
+/* ─────────────── Entreprise ─────────────── */
+
+const emptyCompany = { legal_name: "", logo_url: "", ninea: "", rccm: "", social_address: "", email: "", pro_phone: "", region: "Dakar", currency: "XOF" };
+
+function CompanyTab() {
+  const { org, isAdmin, refresh } = useOrg();
+  const [form, setForm] = useState(emptyCompany);
+  const [settingsId, setSettingsId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const fetchSettings = async () => {
-      const { data, error } = await supabase.from('company_settings').select('*').limit(1).single();
-      if (data && !error) {
-        setSettingsId(data.id);
-        setForm({
-          legal_name: data.legal_name || "",
-          logo_url: data.logo_url || "",
-          ninea: data.ninea || "",
-          rccm: data.rccm || "",
-          social_address: data.social_address || "",
-          email: data.email || "",
-          pro_phone: data.pro_phone || "",
-          region: data.region || "Dakar",
-          currency: data.currency || "XOF",
-          invoice_template: data.invoice_template || "Standard"
-        });
-      }
-      setLoading(false);
-    };
-    fetchSettings();
-  }, []);
+    supabase
+      .from("company_settings")
+      .select("*")
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data) {
+          setSettingsId(data.id);
+          setForm(Object.fromEntries(Object.keys(emptyCompany).map((k) => [k, data[k] ?? (emptyCompany as any)[k]])) as typeof emptyCompany);
+        } else {
+          setForm((f) => ({ ...f, legal_name: org?.name ?? "" }));
+        }
+        setLoading(false);
+      });
+  }, [org?.name]);
 
-  const handleChange = (field: string, value: string) => {
-    setForm(prev => ({ ...prev, [field]: value }));
-    setIsDirty(true);
+  const set = (k: keyof typeof emptyCompany, v: string) => {
+    setForm((f) => ({ ...f, [k]: v }));
     setSaved(false);
   };
 
-  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const upload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    setLogoUploading(true);
-    const ext = file.name.split('.').pop();
-    const fileName = `logo_${Date.now()}.${ext}`;
-    const { data, error } = await supabase.storage
-      .from('logos')
-      .upload(fileName, file, { upsert: true });
-    if (!error && data) {
-      const { data: urlData } = supabase.storage.from('logos').getPublicUrl(data.path);
-      handleChange('logo_url', urlData.publicUrl);
-    }
-    setLogoUploading(false);
+    if (!file || !org) return;
+    if (file.size > 2 * 1024 * 1024) return setError("Le logo doit faire moins de 2 Mo.");
+    setUploading(true);
+    const ext = file.name.split(".").pop();
+    const { data, error: err } = await supabase.storage.from("logos").upload(`${org.id}/logo_${Date.now()}.${ext}`, file, { upsert: true });
+    setUploading(false);
+    if (err || !data) return setError(friendlyError(err?.message));
+    set("logo_url", supabase.storage.from("logos").getPublicUrl(data.path).data.publicUrl);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (settingsId) {
-      await supabase.from('company_settings').update(form).eq('id', settingsId);
-    } else {
-      const { data } = await supabase.from('company_settings').insert([form]).select().single();
-      if (data) setSettingsId(data.id);
+    setSaving(true);
+    setError("");
+    const { error: err } = settingsId
+      ? await supabase.from("company_settings").update(form).eq("id", settingsId)
+      : await supabase.from("company_settings").insert(form);
+    if (!err && org && form.legal_name && form.legal_name !== org.name) {
+      await supabase.from("organizations").update({ name: form.legal_name }).eq("id", org.id);
+      refresh();
     }
-    
-    setIsDirty(false);
+    setSaving(false);
+    if (err) return setError(friendlyError(err.message));
     setSaved(true);
-    setTimeout(() => setSaved(false), 3000);
   };
 
-  useEffect(() => {
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (isDirty) { e.preventDefault(); e.returnValue = ''; }
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [isDirty]);
-
-  if (loading) {
-    return (
-      <div className="flex justify-center items-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-4 border-sky-500 border-t-transparent" />
-      </div>
-    );
-  }
+  if (loading) return <p className="py-10 text-center text-sm text-gray-500">Chargement…</p>;
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 pb-12">
-      {showUnsaved && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center">
-          <div className="fixed inset-0 bg-gray-900/50 backdrop-blur-sm" />
-          <div className="relative z-[101] w-full max-w-sm bg-white rounded-xl shadow-2xl p-6 m-4">
-            <div className="flex flex-col items-center text-center space-y-4">
-              <div className="w-12 h-12 rounded-full bg-amber-100 flex items-center justify-center">
-                <AlertTriangle className="h-6 w-6 text-amber-600" />
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-gray-900">Modifications non enregistrées</h3>
-                <p className="text-sm text-gray-500 mt-2">Voulez-vous enregistrer vos modifications avant de quitter ?</p>
-              </div>
-              <div className="flex flex-col w-full gap-2 mt-4">
-                <Button className="w-full" onClick={(e) => { handleSave(e as React.FormEvent); setShowUnsaved(false); }}>
-                  Enregistrer et Quitter
-                </Button>
-                <Button variant="outline" className="w-full text-red-600 border-red-200 hover:bg-red-50" onClick={() => { setShowUnsaved(false); setIsDirty(false); }}>
-                  Ignorer les modifications
-                </Button>
-                <Button variant="ghost" className="w-full" onClick={() => setShowUnsaved(false)}>
-                  Rester sur la page
-                </Button>
-              </div>
-            </div>
+    <form onSubmit={save} className="space-y-6 rounded-2xl border border-gray-200 bg-white p-5 sm:p-6">
+      <div>
+        <h2 className="font-display text-lg font-bold text-ink">Informations de l'entreprise</h2>
+        <p className="text-sm text-gray-500">Elles apparaissent sur vos factures, devis et tickets.</p>
+      </div>
+
+      <div className="flex items-center gap-4">
+        <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50">
+          {form.logo_url ? <img src={form.logo_url} alt="Logo" className="h-full w-full object-contain" /> : <ImageIcon className="h-8 w-8 text-gray-300" />}
+        </div>
+        {isAdmin && (
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" onClick={() => fileRef.current?.click()} disabled={uploading} className="gap-2 rounded-xl">
+              <Upload className="h-4 w-4" /> {uploading ? "Envoi…" : "Changer le logo"}
+            </Button>
+            {form.logo_url && (
+              <button type="button" onClick={() => set("logo_url", "")} className="rounded-lg p-2 text-gray-400 hover:bg-red-50 hover:text-red-500" aria-label="Retirer le logo">
+                <X className="h-4 w-4" />
+              </button>
+            )}
+            <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={upload} />
           </div>
-        </div>
-      )}
-
-      {saved && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-3 bg-green-600 text-white px-5 py-3 rounded-xl shadow-xl animate-in slide-in-from-bottom-4 duration-300">
-          <CheckCircle className="h-5 w-5 flex-shrink-0" />
-          <span className="font-semibold text-sm">Modifications enregistrées avec succès !</span>
-        </div>
-      )}
-
-      <div className="border-b border-gray-200 pb-5 flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-900 tracking-tight flex items-center gap-2">
-          <Settings className="h-6 w-6 text-sky-500" />
-          Paramètres
-        </h1>
-        {isDirty && (
-          <span className="text-xs font-semibold text-amber-600 bg-amber-50 border border-amber-200 px-3 py-1 rounded-full animate-pulse">
-            Modifications non enregistrées
-          </span>
         )}
       </div>
 
-      <div className="flex gap-2 overflow-x-auto pb-2 hide-scrollbar">
-        {[
-          { id: 'company', label: 'Profil Entreprise', icon: Building },
-          { id: 'preferences', label: 'Région & Devises', icon: FileText },
-          { id: 'templates', label: 'Modèles', icon: FileText },
-          { id: 'stores', label: 'Boutiques', icon: Building },
-          { id: 'team', label: 'Équipe & Accès', icon: Users },
-          { id: 'billing', label: 'Abonnement', icon: CreditCard },
-        ].map(tab => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-colors whitespace-nowrap ${
-              activeTab === tab.id ? 'bg-sky-100 text-sky-700' : 'text-gray-600 hover:bg-gray-100'
-            }`}
-          >
-            <tab.icon className="w-4 h-4" />
-            {tab.label}
-          </button>
-        ))}
+      <fieldset disabled={!isAdmin} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <Field label="Nom de l'entreprise" className="sm:col-span-2">
+          <Input value={form.legal_name} onChange={(e) => set("legal_name", e.target.value)} />
+        </Field>
+        <Field label="NINEA">
+          <Input value={form.ninea} onChange={(e) => set("ninea", e.target.value)} />
+        </Field>
+        <Field label="RCCM">
+          <Input value={form.rccm} onChange={(e) => set("rccm", e.target.value)} />
+        </Field>
+        <Field label="Adresse" className="sm:col-span-2">
+          <Input value={form.social_address} onChange={(e) => set("social_address", e.target.value)} />
+        </Field>
+        <Field label="Email">
+          <Input type="email" value={form.email} onChange={(e) => set("email", e.target.value)} />
+        </Field>
+        <Field label="Téléphone">
+          <Input type="tel" value={form.pro_phone} onChange={(e) => set("pro_phone", e.target.value)} />
+        </Field>
+        <Field label="Ville">
+          <select value={form.region} onChange={(e) => set("region", e.target.value)} className="h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm">
+            {["Dakar", "Thiès", "Saint-Louis", "Touba", "Ziguinchor", "Kaolack", "Abidjan", "Bamako", "Lomé", "Cotonou", "Ouagadougou"].map((r) => (
+              <option key={r}>{r}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Devise">
+          <select value={form.currency} onChange={(e) => set("currency", e.target.value)} className="h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm">
+            <option value="XOF">Franc CFA (XOF)</option>
+            <option value="EUR">Euro</option>
+            <option value="USD">Dollar US</option>
+          </select>
+        </Field>
+      </fieldset>
+
+      {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {isAdmin ? (
+        <div className="flex items-center justify-end gap-3">
+          {saved && (
+            <span className="flex items-center gap-1 text-sm font-medium text-cash">
+              <CheckCircle2 className="h-4 w-4" /> Enregistré
+            </span>
+          )}
+          <Button type="submit" disabled={saving} className="h-11 rounded-xl bg-sky-700 px-5 hover:bg-sky-800">
+            {saving ? "Enregistrement…" : "Enregistrer"}
+          </Button>
+        </div>
+      ) : (
+        <p className="text-sm text-gray-500">Seul le propriétaire ou un administrateur peut modifier ces informations.</p>
+      )}
+    </form>
+  );
+}
+
+/* ─────────────── Boutiques ─────────────── */
+
+function StoresTab() {
+  const { stores, plan, isAdmin, refresh, setCurrentStoreId, currentStore } = useOrg();
+  const [name, setName] = useState("");
+  const [location, setLocation] = useState("");
+  const [editId, setEditId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+  const max = plan?.max_stores;
+  const full = max != null && stores.length >= max;
+
+  const reset = () => {
+    setName("");
+    setLocation("");
+    setEditId(null);
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setBusy(true);
+    setError("");
+    const payload = { name: name.trim(), location: location.trim() || null };
+    const { error: err } = editId
+      ? await supabase.from("stores").update(payload).eq("id", editId)
+      : await supabase.from("stores").insert(payload);
+    setBusy(false);
+    if (err) return setError(friendlyError(err.message));
+    reset();
+    refresh();
+  };
+
+  const remove = async () => {
+    if (!deleteTarget) return;
+    const { error: err } = await supabase.from("stores").delete().eq("id", deleteTarget.id);
+    setDeleteTarget(null);
+    if (err) return setError(friendlyError(err.message));
+    refresh();
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-2xl border border-gray-200 bg-white p-5 sm:p-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-display text-lg font-bold text-ink">Mes boutiques</h2>
+          <p className="text-sm text-gray-500">
+            {stores.length} {max == null ? "· illimité" : `sur ${max} avec le forfait ${plan?.name}`}
+          </p>
+        </div>
+        <p className="mt-1 text-sm text-gray-500">Chaque boutique a son propre stock et sa propre caisse. Le tableau de bord additionne toutes les boutiques.</p>
+
+        <ul className="mt-4 divide-y divide-gray-100">
+          {stores.map((s) => (
+            <li key={s.id} className="flex items-center gap-3 py-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
+                <StoreIcon className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold text-ink">{s.name}</p>
+                <p className="truncate text-xs text-gray-500">{s.location || "Adresse non renseignée"}</p>
+              </div>
+              {currentStore?.id === s.id ? (
+                <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Active</span>
+              ) : (
+                <button onClick={() => setCurrentStoreId(s.id)} className="rounded-full border border-gray-200 px-2.5 py-1 text-xs font-medium text-ink">
+                  Utiliser
+                </button>
+              )}
+              {isAdmin && (
+                <>
+                  <button
+                    onClick={() => {
+                      setEditId(s.id);
+                      setName(s.name);
+                      setLocation(s.location ?? "");
+                    }}
+                    className="rounded-lg p-2 text-gray-500 hover:bg-gray-50"
+                    aria-label={`Modifier ${s.name}`}
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </button>
+                  {stores.length > 1 && (
+                    <button onClick={() => setDeleteTarget(s)} className="rounded-lg p-2 text-red-500 hover:bg-red-50" aria-label={`Supprimer ${s.name}`}>
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
       </div>
 
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-        <form onSubmit={handleSave} className="p-6 space-y-6">
-          
-          {activeTab === 'company' && (
-            <div className="space-y-6 animate-in fade-in duration-300">
-              <div>
-                <h2 className="text-lg font-bold text-gray-900">Informations Légales</h2>
-                <p className="text-sm text-gray-500 mt-1">Les détails officiels de votre entreprise pour la facturation.</p>
+      {isAdmin && (
+        <form onSubmit={submit} className="space-y-4 rounded-2xl border border-gray-200 bg-white p-5 sm:p-6">
+          <h3 className="font-display text-base font-bold text-ink">{editId ? "Modifier la boutique" : "Ajouter une boutique"}</h3>
+          {full && !editId ? (
+            <p className="rounded-xl bg-wax-light px-4 py-3 text-sm text-amber-900">
+              Le forfait {plan?.name} permet {max} boutique{max! > 1 ? "s" : ""}. Le forfait Entreprise donne des boutiques illimitées.{" "}
+              <Link href="/settings?tab=billing" className="font-semibold underline">Voir les forfaits</Link>
+            </p>
+          ) : (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Nom">
+                  <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Boutique Sandaga" />
+                </Field>
+                <Field label="Adresse (facultatif)">
+                  <Input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Marché Sandaga, Dakar" />
+                </Field>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-2 md:col-span-2">
-                  <Label>Logo de l'entreprise</Label>
-                  <div className="flex items-center gap-4">
-                    {/* Preview */}
-                    <div className="w-20 h-20 rounded-xl border-2 border-dashed border-gray-200 flex items-center justify-center overflow-hidden bg-gray-50 shrink-0">
-                      {form.logo_url ? (
-                        <img src={form.logo_url} alt="Logo" className="w-full h-full object-contain" />
-                      ) : (
-                        <ImageIcon className="h-8 w-8 text-gray-300" />
-                      )}
-                    </div>
-                    {/* Controls */}
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          className="gap-2"
-                          onClick={() => logoInputRef.current?.click()}
-                          disabled={logoUploading}
-                        >
-                          {logoUploading ? (
-                            <><div className="h-4 w-4 rounded-full border-2 border-sky-500 border-t-transparent animate-spin" />Envoi en cours...</>
-                          ) : (
-                            <><Upload className="h-4 w-4" />Choisir un logo</>
-                          )}
-                        </Button>
-                        {form.logo_url && (
-                          <button
-                            type="button"
-                            onClick={() => handleChange('logo_url', '')}
-                            className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                          >
-                            <X className="h-4 w-4" />
-                          </button>
-                        )}
-                      </div>
-                      <p className="text-xs text-gray-400 mt-2">PNG, JPG, SVG · Max 2 Mo · Recommandé : fond transparent</p>
-                    </div>
-                  </div>
-                  <input
-                    ref={logoInputRef}
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={handleLogoUpload}
-                  />
-                </div>
-                <div className="space-y-2 md:col-span-2">
-                  <Label htmlFor="legal_name">Nom Légal de l'entreprise</Label>
-                  <Input id="legal_name" value={form.legal_name} onChange={e => handleChange('legal_name', e.target.value)} />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="ninea">NINEA / SIRET</Label>
-                  <Input id="ninea" value={form.ninea} onChange={e => handleChange('ninea', e.target.value)} />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="rccm">Registre de Commerce (RCCM)</Label>
-                  <Input id="rccm" value={form.rccm} onChange={e => handleChange('rccm', e.target.value)} />
-                </div>
-                <div className="space-y-2 md:col-span-2">
-                  <Label htmlFor="social_address">Adresse Sociale</Label>
-                  <Input id="social_address" value={form.social_address} onChange={e => handleChange('social_address', e.target.value)} />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="email">Email Professionnel</Label>
-                  <Input id="email" type="email" value={form.email} onChange={e => handleChange('email', e.target.value)} />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="pro_phone">Téléphone Professionnel</Label>
-                  <Input id="pro_phone" type="tel" value={form.pro_phone} onChange={e => handleChange('pro_phone', e.target.value)} />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'preferences' && (
-            <div className="space-y-6 animate-in fade-in duration-300">
-              <div>
-                <h2 className="text-lg font-bold text-gray-900">Région et Devises</h2>
-                <p className="text-sm text-gray-500 mt-1">Configurez votre monnaie et région par défaut.</p>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <Label htmlFor="region">Région</Label>
-                  <select id="region" value={form.region} onChange={e => handleChange('region', e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-sky-500 focus:border-sky-500 block w-full p-2.5">
-                    <option value="Dakar">Dakar, Sénégal</option>
-                    <option value="Abidjan">Abidjan, Côte d'Ivoire</option>
-                    <option value="Bamako">Bamako, Mali</option>
-                    <option value="Paris">Paris, France</option>
-                  </select>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="currency">Devise Principale</Label>
-                  <select id="currency" value={form.currency} onChange={e => handleChange('currency', e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-sky-500 focus:border-sky-500 block w-full p-2.5">
-                    <option value="XOF">Franc CFA (XOF)</option>
-                    <option value="EUR">Euro (€)</option>
-                    <option value="USD">Dollar US ($)</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'templates' && (
-            <div className="space-y-6 animate-in fade-in duration-300">
-              <div>
-                <h2 className="text-lg font-bold text-gray-900">Modèles de Facture</h2>
-                <p className="text-sm text-gray-500 mt-1">Choisissez l'apparence de vos documents générés.</p>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <Label htmlFor="invoice_template">Thème</Label>
-                  <select id="invoice_template" value={form.invoice_template} onChange={e => handleChange('invoice_template', e.target.value)} className="bg-white border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-sky-500 focus:border-sky-500 block w-full p-2.5">
-                    <option value="Standard">Standard (Classique)</option>
-                    <option value="Modern">Moderne (Couleurs d'accent)</option>
-                    <option value="Minimal">Minimaliste</option>
-                  </select>
-                </div>
-              </div>
-              <div className="p-4 bg-gray-50 rounded-lg border border-gray-200 mt-4 text-center text-sm text-gray-500">
-                Aperçu du modèle {form.invoice_template} (Bientôt disponible)
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'stores' && (
-            <div className="space-y-6 animate-in fade-in duration-300">
-              <div>
-                <h2 className="text-lg font-bold text-gray-900">Mes Boutiques</h2>
-                <p className="text-sm text-gray-500 mt-1">Créez et gérez les boutiques accessibles dans votre Caisse (POS).</p>
-              </div>
-              
-              <div className="space-y-4">
-                <Button type="button" onClick={() => {
-                  const name = prompt("Nom de la boutique :");
-                  if (name) {
-                    supabase.from('stores').insert([{ name }]).then(() => alert("Boutique créée avec succès. Rechargez pour voir."));
-                  }
-                }} className="mb-4">
-                  + Ajouter une boutique
+              {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+              <div className="flex justify-end gap-2">
+                {editId && (
+                  <Button type="button" variant="ghost" onClick={reset}>
+                    Annuler
+                  </Button>
+                )}
+                <Button type="submit" disabled={busy || !name.trim()} className="h-11 gap-2 rounded-xl bg-sky-700 px-5 hover:bg-sky-800">
+                  {editId ? "Enregistrer" : <><Plus className="h-4 w-4" /> Ajouter la boutique</>}
                 </Button>
-                <div className="p-4 bg-sky-50 rounded-lg text-sm text-sky-800">
-                  <p>Les boutiques seront listées ici prochainement. Pour l'instant, vous pouvez les créer et elles s'afficheront dans votre POS.</p>
-                </div>
               </div>
-            </div>
+            </>
           )}
-
-          {activeTab === 'team' && (
-            <div className="space-y-6 animate-in fade-in duration-300">
-              <div>
-                <h2 className="text-lg font-bold text-gray-900">Équipe et Accès</h2>
-                <p className="text-sm text-gray-500 mt-1">Gérez qui peut accéder à WiFacture.</p>
-              </div>
-              <div className="p-8 text-center bg-gray-50 rounded-xl border border-dashed border-gray-300">
-                <Users className="w-8 h-8 text-gray-400 mx-auto mb-3" />
-                <h3 className="font-semibold text-gray-900">Gestion d'équipe (Bêta)</h3>
-                <p className="text-sm text-gray-500 max-w-sm mx-auto mt-2 mb-4">
-                  Vous êtes actuellement l'unique administrateur. L'invitation de membres sera disponible dans une prochaine mise à jour.
-                </p>
-                <Button variant="outline" disabled>Inviter un membre</Button>
-              </div>
-            </div>
-          )}
-
-          <div className="flex items-center justify-between pt-6 border-t border-gray-100 mt-6">
-            {isDirty && (
-              <Button type="button" variant="ghost" className="text-gray-500" onClick={() => setShowUnsaved(true)}>
-                Annuler
-              </Button>
-            )}
-            <Button type="submit" className="ml-auto gap-2 bg-sky-600 hover:bg-sky-700">
-              <CheckCircle className="h-4 w-4" />
-              Enregistrer les modifications
-            </Button>
-          </div>
         </form>
-      </div>
+      )}
+
+      <ConfirmModal
+        isOpen={!!deleteTarget}
+        title="Supprimer cette boutique ?"
+        message={`« ${deleteTarget?.name} » et tous ses produits seront supprimés. Les ventes passées restent dans vos rapports.`}
+        confirmLabel="Supprimer"
+        onConfirm={remove}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
+  );
+}
+
+/* ─────────────── Abonnement ─────────────── */
+
+function BillingTab() {
+  const { org, plan, usage, isAdmin } = useOrg();
+  const [cycle, setCycle] = useState<"mensuel" | "annuel">("annuel");
+  if (!org || !plan) return null;
+
+  const current = planByCode(plan.code);
+  const expires = org.plan_expires_at ? new Date(org.plan_expires_at).toLocaleDateString("fr-FR") : null;
+
+  const requestLink = (code: string) => {
+    const p = planByCode(code);
+    const price = cycle === "annuel" ? p.priceYearly : p.priceMonthly;
+    return whatsappLink(
+      `Bonjour, je souhaite activer le forfait ${p.name} (${cycle}${price ? `, ${formatFcfa(price)}` : ""}) pour mon entreprise « ${org.name} ».`,
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-2xl bg-sky-900 p-5 text-white sm:p-6">
+        <p className="text-sm text-sky-300">Forfait actuel</p>
+        <p className="mt-1 font-display text-2xl font-bold">
+          {org.is_trial && org.effective_plan === org.plan ? `Essai ${current.name}` : current.name}
+        </p>
+        <p className="mt-1 text-sm text-sky-200">
+          {org.effective_plan === "gratuit"
+            ? "Gratuit, sans limite de durée."
+            : expires
+              ? `${org.is_trial ? "Essai" : "Valable"} jusqu'au ${expires}`
+              : `Facturation ${org.billing_cycle}`}
+        </p>
+        <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <Usage label="Boutiques" used={usage.stores} max={plan.max_stores} />
+          <Usage label="Utilisateurs" used={usage.users} max={plan.max_users} />
+          <Usage label="Produits" used={usage.products} max={plan.max_products} />
+          <Usage label="Factures ce mois" used={usage.invoices_month} max={plan.max_invoices_month} />
+        </dl>
+      </div>
+
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="font-display text-lg font-bold text-ink">Changer de forfait</h2>
+        <div className="inline-flex rounded-full border border-gray-200 bg-white p-1 text-sm" role="radiogroup" aria-label="Période de facturation">
+          {(["mensuel", "annuel"] as const).map((c) => (
+            <button
+              key={c}
+              role="radio"
+              aria-checked={cycle === c}
+              onClick={() => setCycle(c)}
+              className={`rounded-full px-3 py-1.5 font-medium capitalize ${cycle === c ? "bg-sky-800 text-white" : "text-gray-600"}`}
+            >
+              {c}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid gap-3 md:grid-cols-3">
+        {PLANS.map((p) => {
+          const price = cycle === "annuel" ? p.priceYearly : p.priceMonthly;
+          const isCurrent = p.code === plan.code && !org.is_trial;
+          const featured = p.code === "entreprise";
+          return (
+            <div key={p.code} className={`flex flex-col rounded-2xl border p-5 ${featured ? "border-wax bg-wax-light/40" : "border-gray-200 bg-white"}`}>
+              <p className="font-display text-lg font-bold text-ink">{p.name}</p>
+              <p className="text-sm text-gray-500">{p.tagline}</p>
+              <p className="mt-4 font-display text-2xl font-bold text-ink">
+                {price === null ? "Annuel uniquement" : price === 0 ? "0 FCFA" : formatFcfa(price)}
+                {price ? <span className="text-sm font-medium text-gray-500"> / {cycle === "annuel" ? "an" : "mois"}</span> : null}
+              </p>
+              {cycle === "annuel" && p.code === "pro" && <p className="text-xs text-cash">2 mois offerts</p>}
+              {p.code === "entreprise" && <p className="text-xs text-gray-500">soit 12 500 FCFA par mois</p>}
+              <ul className="mt-4 flex-1 space-y-2">
+                {p.features.map((f) => (
+                  <li key={f} className="flex gap-2 text-sm text-ink">
+                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-cash" /> {f}
+                  </li>
+                ))}
+              </ul>
+              {isCurrent ? (
+                <span className="mt-5 rounded-xl bg-gray-100 py-3 text-center text-sm font-semibold text-gray-600">Votre forfait</span>
+              ) : p.code === "gratuit" ? (
+                <span className="mt-5 py-3 text-center text-xs text-gray-500">Appliqué automatiquement à la fin d'un forfait payant</span>
+              ) : isAdmin ? (
+                <a
+                  href={requestLink(p.code)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={`mt-5 rounded-xl py-3 text-center text-sm font-semibold ${featured ? "bg-wax text-ink hover:bg-wax-dark" : "bg-sky-700 text-white hover:bg-sky-800"}`}
+                >
+                  Passer au forfait {p.name}
+                </a>
+              ) : (
+                <span className="mt-5 py-3 text-center text-xs text-gray-500">Demandez au propriétaire de l'entreprise</span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <p className="text-sm text-gray-500">
+        Paiement par Wave, Orange Money ou virement. Envoyez votre demande sur WhatsApp : votre forfait est activé dès réception du paiement.
+        Chaque nouvelle entreprise profite de {TRIAL_DAYS} jours d'essai du forfait Entreprise.
+      </p>
+    </div>
+  );
+}
+
+function Usage({ label, used, max }: { label: string; used: number; max: number | null }) {
+  const pct = max ? Math.min(100, (used / max) * 100) : 0;
+  return (
+    <div className="rounded-xl bg-sky-800/60 p-3">
+      <dt className="text-xs text-sky-300">{label}</dt>
+      <dd className="mt-1 font-display text-lg font-bold">
+        {used}
+        <span className="text-sm font-medium text-sky-300"> / {max ?? "∞"}</span>
+      </dd>
+      {max != null && (
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-sky-950">
+          <div className={`h-full rounded-full ${pct >= 100 ? "bg-red-400" : "bg-wax"}`} style={{ width: `${pct}%` }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Field({ label, className, children }: { label: string; className?: string; children: React.ReactNode }) {
+  return (
+    <label className={`block space-y-1.5 ${className ?? ""}`}>
+      <span className="text-sm font-medium text-gray-700">{label}</span>
+      {children}
+    </label>
   );
 }

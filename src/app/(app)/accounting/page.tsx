@@ -1,322 +1,163 @@
 "use client";
 
-import { useState } from "react";
-import { Calculator, Plus, Search, Send, TrendingUp, TrendingDown, ArrowRight, CheckCircle, Eye, Trash2 } from "lucide-react";
-import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import { formatCurrency, formatDate } from "@/lib/utils";
-import { Modal } from "@/components/ui/Modal";
-import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { useEffect, useMemo, useState } from "react";
+import { Download, Search } from "lucide-react";
+import { supabase } from "@/lib/supabase";
+import { formatCurrency } from "@/lib/utils";
+import { PERIOD_OPTIONS, periodStart, downloadCsv, type Period } from "@/lib/period";
 
-interface JournalEntry {
-  id: string;
+/**
+ * Journal comptable généré automatiquement (plan SYSCOHADA) à partir des
+ * ventes de caisse, des factures payées et des achats reçus.
+ */
+interface Entry {
   date: string;
-  reference: string;
-  description: string;
+  piece: string;
+  label: string;
+  account: string;
   debit: number;
   credit: number;
-  account: string;
 }
 
-const initialEntries: JournalEntry[] = [
-  { id: "e1", date: "2026-10-01", reference: "OD-001", description: "Vente facture FAC-2026-012", debit: 0, credit: 1500000, account: "411 - Clients" },
-  { id: "e2", date: "2026-10-02", reference: "OD-002", description: "Règlement fournisseur Global Tech", debit: 450000, credit: 0, account: "401 - Fournisseurs" },
-  { id: "e3", date: "2026-10-05", reference: "OD-003", description: "Achat matières premières", debit: 800000, credit: 0, account: "601 - Achats" },
-  { id: "e4", date: "2026-10-08", reference: "OD-004", description: "Salaires du mois d'octobre", debit: 1200000, credit: 0, account: "641 - Charges de personnel" },
-  { id: "e5", date: "2026-10-10", reference: "OD-005", description: "Vente facture FAC-2026-015", debit: 0, credit: 675000, account: "411 - Clients" },
-];
+const ACCOUNTS = {
+  caisse: "571 · Caisse",
+  banque: "521 · Banque / mobile money",
+  clients: "411 · Clients",
+  fournisseurs: "401 · Fournisseurs",
+  ventes: "701 · Ventes de marchandises",
+  achats: "601 · Achats de marchandises",
+};
 
 export default function AccountingPage() {
-  const [entries, setEntries] = useState<JournalEntry[]>(initialEntries);
+  const [period, setPeriod] = useState<Period>("mois");
+  const [entries, setEntries] = useState<Entry[]>([]);
   const [search, setSearch] = useState("");
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [isSendModalOpen, setIsSendModalOpen] = useState(false);
-  const [viewEntry, setViewEntry] = useState<JournalEntry | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<JournalEntry | null>(null);
-  const [sendSuccess, setSendSuccess] = useState(false);
+  const [loading, setLoading] = useState(true);
 
-  const [newEntry, setNewEntry] = useState({ date: "", reference: "", description: "", debit: "", credit: "", account: "" });
+  useEffect(() => {
+    const from = periodStart(period);
+    const fromDate = from.toISOString().slice(0, 10);
+    setLoading(true);
+    Promise.all([
+      supabase.from("sales").select("reference, total, payment_method, created_at").eq("status", "validée").gte("created_at", from.toISOString()).limit(5000),
+      supabase.from("invoices").select("reference, customer, amount, date").eq("status", "payée").gte("date", fromDate).limit(5000),
+      supabase.from("purchases").select("reference, supplier, amount, date").eq("status", "reçue").gte("date", fromDate).limit(5000),
+    ]).then(([s, i, p]) => {
+      const list: Entry[] = [];
+      (s.data ?? []).forEach((r: any) => {
+        const date = r.created_at.slice(0, 10);
+        const cash = r.payment_method === "Espèces" ? ACCOUNTS.caisse : ACCOUNTS.banque;
+        const label = `Vente caisse (${r.payment_method})`;
+        list.push({ date, piece: r.reference, label, account: cash, debit: Number(r.total), credit: 0 });
+        list.push({ date, piece: r.reference, label, account: ACCOUNTS.ventes, debit: 0, credit: Number(r.total) });
+      });
+      (i.data ?? []).forEach((r: any) => {
+        const label = `Facture ${r.customer}`;
+        list.push({ date: r.date, piece: r.reference, label, account: ACCOUNTS.clients, debit: Number(r.amount), credit: 0 });
+        list.push({ date: r.date, piece: r.reference, label, account: ACCOUNTS.ventes, debit: 0, credit: Number(r.amount) });
+      });
+      (p.data ?? []).forEach((r: any) => {
+        const label = `Achat ${r.supplier}`;
+        list.push({ date: r.date, piece: r.reference, label, account: ACCOUNTS.achats, debit: Number(r.amount), credit: 0 });
+        list.push({ date: r.date, piece: r.reference, label, account: ACCOUNTS.fournisseurs, debit: 0, credit: Number(r.amount) });
+      });
+      list.sort((a, b) => b.date.localeCompare(a.date) || a.piece.localeCompare(b.piece));
+      setEntries(list);
+      setLoading(false);
+    });
+  }, [period]);
 
-  const filteredEntries = entries.filter(e =>
-    e.description.toLowerCase().includes(search.toLowerCase()) ||
-    e.reference.toLowerCase().includes(search.toLowerCase()) ||
-    e.account.toLowerCase().includes(search.toLowerCase())
-  );
+  const visible = entries.filter((e) => !search || `${e.piece} ${e.label} ${e.account}`.toLowerCase().includes(search.toLowerCase()));
 
-  const totalDebits = entries.reduce((sum, e) => sum + e.debit, 0);
-  const totalCredits = entries.reduce((sum, e) => sum + e.credit, 0);
-  const balance = totalCredits - totalDebits;
+  const balances = useMemo(() => {
+    const m = new Map<string, number>();
+    entries.forEach((e) => m.set(e.account, (m.get(e.account) ?? 0) + e.debit - e.credit));
+    return Array.from(m.entries());
+  }, [entries]);
+  const sales = -(balances.find(([a]) => a === ACCOUNTS.ventes)?.[1] ?? 0);
+  const purchases = balances.find(([a]) => a === ACCOUNTS.achats)?.[1] ?? 0;
 
-  const handleCreate = () => {
-    const entry: JournalEntry = {
-      id: Date.now().toString(),
-      date: newEntry.date || new Date().toISOString().split('T')[0],
-      reference: newEntry.reference || `OD-00${entries.length + 1}`,
-      description: newEntry.description || "Nouvelle écriture",
-      debit: parseFloat(newEntry.debit) || 0,
-      credit: parseFloat(newEntry.credit) || 0,
-      account: newEntry.account || "411 - Clients",
-    };
-    setEntries([entry, ...entries]);
-    setIsCreateModalOpen(false);
-    setNewEntry({ date: "", reference: "", description: "", debit: "", credit: "", account: "" });
-  };
-
-  const handleSendToAccountant = () => {
-    setSendSuccess(true);
-    setTimeout(() => {
-      setIsSendModalOpen(false);
-      setSendSuccess(false);
-    }, 2000);
-  };
-
-  const confirmDelete = () => {
-    if (deleteTarget) {
-      setEntries(entries.filter(e => e.id !== deleteTarget.id));
-      setDeleteTarget(null);
-    }
-  };
+  const exportCsv = () =>
+    downloadCsv(`journal-${period}.csv`, [
+      ["Date", "Pièce", "Libellé", "Compte", "Débit", "Crédit"],
+      ...entries.map((e) => [e.date, e.piece, e.label, e.account, e.debit || "", e.credit || ""]),
+    ]);
 
   return (
-    <div className="space-y-6">
-      {/* Create Modal */}
-      <Modal isOpen={isCreateModalOpen} onClose={() => setIsCreateModalOpen(false)} title="Nouvelle écriture comptable">
-        <div className="space-y-4 max-w-lg mx-auto">
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Date</label>
-              <Input type="date" value={newEntry.date} onChange={e => setNewEntry({ ...newEntry, date: e.target.value })} />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Référence</label>
-              <Input placeholder="OD-001" value={newEntry.reference} onChange={e => setNewEntry({ ...newEntry, reference: e.target.value })} />
-            </div>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
-            <Input placeholder="Libellé de l'écriture" value={newEntry.description} onChange={e => setNewEntry({ ...newEntry, description: e.target.value })} />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Compte comptable</label>
-            <Input placeholder="Ex: 411 - Clients" value={newEntry.account} onChange={e => setNewEntry({ ...newEntry, account: e.target.value })} />
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Débit (FCFA)</label>
-              <Input type="number" placeholder="0" value={newEntry.debit} onChange={e => setNewEntry({ ...newEntry, debit: e.target.value })} />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Crédit (FCFA)</label>
-              <Input type="number" placeholder="0" value={newEntry.credit} onChange={e => setNewEntry({ ...newEntry, credit: e.target.value })} />
-            </div>
-          </div>
-          <Button onClick={handleCreate} className="w-full bg-sky-600 hover:bg-sky-700">Enregistrer l'écriture</Button>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="-mx-4 flex gap-1 overflow-x-auto px-4 hide-scrollbar sm:mx-0 sm:px-0">
+          {PERIOD_OPTIONS.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => setPeriod(p.id)}
+              className={`h-9 shrink-0 rounded-full px-3.5 text-sm font-medium ${period === p.id ? "bg-sky-800 text-white" : "border border-gray-200 bg-white text-ink"}`}
+            >
+              {p.label}
+            </button>
+          ))}
         </div>
-      </Modal>
-
-      {/* Send to Accountant Modal */}
-      <Modal isOpen={isSendModalOpen} onClose={() => setIsSendModalOpen(false)} title="Envoyer au comptable">
-        <div className="max-w-md mx-auto space-y-6 text-center">
-          {sendSuccess ? (
-            <div className="flex flex-col items-center gap-4 py-4">
-              <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center">
-                <CheckCircle className="h-8 w-8 text-green-600" />
-              </div>
-              <h3 className="text-lg font-bold text-gray-900">Rapport envoyé !</h3>
-              <p className="text-gray-500 text-sm">Le journal comptable a été transmis à votre comptable.</p>
-            </div>
-          ) : (
-            <>
-              <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 text-left">
-                <p className="text-sm font-semibold text-sky-800 mb-1">Résumé du journal</p>
-                <div className="space-y-1 text-sm text-sky-700">
-                  <p>• {entries.length} écritures au total</p>
-                  <p>• Total débits : <strong>{formatCurrency(totalDebits)}</strong></p>
-                  <p>• Total crédits : <strong>{formatCurrency(totalCredits)}</strong></p>
-                </div>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1 text-left">Email du comptable</label>
-                <Input defaultValue="comptable@cabinet.sn" className="text-gray-900" />
-              </div>
-              <Button onClick={handleSendToAccountant} className="w-full bg-sky-600 hover:bg-sky-700 gap-2">
-                <Send className="h-4 w-4" /> Envoyer le rapport
-              </Button>
-            </>
-          )}
-        </div>
-      </Modal>
-
-      {/* View Modal */}
-      <Modal isOpen={!!viewEntry} onClose={() => setViewEntry(null)} title={`Écriture: ${viewEntry?.reference}`}>
-        {viewEntry && (
-          <div className="space-y-4 max-w-lg mx-auto">
-            <div className="grid grid-cols-2 gap-4">
-              <div className="p-4 bg-gray-50 rounded-lg">
-                <p className="text-xs text-gray-500 uppercase font-semibold">Date</p>
-                <p className="font-bold text-gray-900 mt-1">{formatDate(viewEntry.date)}</p>
-              </div>
-              <div className="p-4 bg-gray-50 rounded-lg">
-                <p className="text-xs text-gray-500 uppercase font-semibold">Référence</p>
-                <p className="font-bold text-gray-900 mt-1">{viewEntry.reference}</p>
-              </div>
-            </div>
-            <div className="p-4 bg-gray-50 rounded-lg">
-              <p className="text-xs text-gray-500 uppercase font-semibold">Description</p>
-              <p className="font-medium text-gray-900 mt-1">{viewEntry.description}</p>
-            </div>
-            <div className="p-4 bg-gray-50 rounded-lg">
-              <p className="text-xs text-gray-500 uppercase font-semibold">Compte</p>
-              <p className="font-medium text-gray-900 mt-1">{viewEntry.account}</p>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="p-4 bg-red-50 rounded-lg">
-                <p className="text-xs text-red-500 uppercase font-semibold">Débit</p>
-                <p className="font-bold text-red-700 mt-1">{viewEntry.debit > 0 ? formatCurrency(viewEntry.debit) : "—"}</p>
-              </div>
-              <div className="p-4 bg-green-50 rounded-lg">
-                <p className="text-xs text-green-500 uppercase font-semibold">Crédit</p>
-                <p className="font-bold text-green-700 mt-1">{viewEntry.credit > 0 ? formatCurrency(viewEntry.credit) : "—"}</p>
-              </div>
-            </div>
-          </div>
-        )}
-      </Modal>
-
-      {/* Delete Modal */}
-      <ConfirmModal
-        isOpen={!!deleteTarget}
-        title="Supprimer l'écriture"
-        message={`Êtes-vous sûr de vouloir supprimer l'écriture ${deleteTarget?.reference} ?`}
-        confirmLabel="Supprimer"
-        cancelLabel="Annuler"
-        variant="danger"
-        onConfirm={confirmDelete}
-        onCancel={() => setDeleteTarget(null)}
-      />
-
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold text-gray-900 tracking-tight flex items-center gap-2">
-          <Calculator className="h-6 w-6 text-sky-500" />
-          Comptabilité
-        </h1>
-        <div className="flex items-center gap-3">
-          <Button onClick={() => setIsSendModalOpen(true)} variant="outline" className="gap-2 border-sky-200 text-sky-700 hover:bg-sky-50">
-            <Send className="h-4 w-4" /> Envoyer au comptable
-          </Button>
-          <Button onClick={() => setIsCreateModalOpen(true)} className="gap-2 bg-sky-600 hover:bg-sky-700">
-            <Plus className="h-4 w-4" /> Nouvelle écriture
-          </Button>
-        </div>
+        <button onClick={exportCsv} disabled={!entries.length} className="inline-flex h-10 items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-ink disabled:opacity-40">
+          <Download className="h-4 w-4" /> Exporter pour le comptable
+        </button>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-sm flex items-center gap-4">
-          <div className="p-3 bg-red-50 text-red-500 rounded-lg">
-            <TrendingDown className="h-6 w-6" />
-          </div>
-          <div>
-            <p className="text-sm font-medium text-gray-500">Total Débits</p>
-            <h3 className="text-xl font-bold text-gray-900">{formatCurrency(totalDebits)}</h3>
-          </div>
-        </div>
-        <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-sm flex items-center gap-4">
-          <div className="p-3 bg-green-50 text-green-500 rounded-lg">
-            <TrendingUp className="h-6 w-6" />
-          </div>
-          <div>
-            <p className="text-sm font-medium text-gray-500">Total Crédits</p>
-            <h3 className="text-xl font-bold text-gray-900">{formatCurrency(totalCredits)}</h3>
-          </div>
-        </div>
-        <div className={`bg-white p-5 rounded-xl border shadow-sm flex items-center gap-4 ${balance >= 0 ? 'border-green-200' : 'border-red-200'}`}>
-          <div className={`p-3 rounded-lg ${balance >= 0 ? 'bg-green-50 text-green-500' : 'bg-red-50 text-red-500'}`}>
-            <ArrowRight className="h-6 w-6" />
-          </div>
-          <div>
-            <p className="text-sm font-medium text-gray-500">Solde Net</p>
-            <h3 className={`text-xl font-bold ${balance >= 0 ? 'text-green-700' : 'text-red-700'}`}>{balance >= 0 ? '+' : ''}{formatCurrency(balance)}</h3>
-          </div>
-        </div>
+      <div className="grid grid-cols-3 gap-3">
+        <Kpi label="Ventes" value={formatCurrency(sales)} />
+        <Kpi label="Achats" value={formatCurrency(purchases)} />
+        <Kpi label="Marge brute" value={formatCurrency(sales - purchases)} strong />
       </div>
 
-      {/* Journal Table */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-        <div className="p-4 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <h2 className="font-bold text-gray-900">Journal des Écritures</h2>
-          <div className="relative max-w-xs w-full">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-            <Input
-              placeholder="Rechercher..."
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              className="pl-9 bg-gray-50"
-            />
-          </div>
-        </div>
+      <p className="text-sm text-gray-500">
+        Les écritures sont créées automatiquement à partir de vos ventes de caisse, de vos factures payées et de vos achats reçus.
+      </p>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-gray-700">
-            <thead className="bg-gray-50 text-gray-500 font-semibold uppercase text-xs">
-              <tr>
-                <th className="py-3 px-4 border-b border-gray-200">Date</th>
-                <th className="py-3 px-4 border-b border-gray-200">Réf.</th>
-                <th className="py-3 px-4 border-b border-gray-200">Description</th>
-                <th className="py-3 px-4 border-b border-gray-200">Compte</th>
-                <th className="py-3 px-4 border-b border-gray-200 text-right text-red-500">Débit</th>
-                <th className="py-3 px-4 border-b border-gray-200 text-right text-green-500">Crédit</th>
-                <th className="py-3 px-4 border-b border-gray-200 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {filteredEntries.length > 0 ? (
-                filteredEntries.map(entry => (
-                  <tr key={entry.id} className="hover:bg-sky-50/30 transition-colors">
-                    <td className="py-3 px-4 text-gray-500 whitespace-nowrap">{formatDate(entry.date)}</td>
-                    <td className="py-3 px-4 font-semibold text-gray-900">{entry.reference}</td>
-                    <td className="py-3 px-4 text-gray-700">{entry.description}</td>
-                    <td className="py-3 px-4">
-                      <span className="text-xs bg-indigo-50 text-indigo-700 px-2 py-1 rounded-full font-medium">{entry.account}</span>
-                    </td>
-                    <td className="py-3 px-4 text-right font-medium text-red-600">
-                      {entry.debit > 0 ? formatCurrency(entry.debit) : "—"}
-                    </td>
-                    <td className="py-3 px-4 text-right font-medium text-green-600">
-                      {entry.credit > 0 ? formatCurrency(entry.credit) : "—"}
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <button onClick={() => setViewEntry(entry)} className="p-1.5 text-gray-400 hover:text-sky-600 rounded-md hover:bg-sky-50 transition-all">
-                          <Eye className="h-4 w-4" />
-                        </button>
-                        <button onClick={() => setDeleteTarget(entry)} className="p-1.5 text-gray-400 hover:text-red-600 rounded-md hover:bg-red-50 transition-all">
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={7} className="py-8 text-center text-gray-500">Aucune écriture trouvée.</td>
+      <div className="relative">
+        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Rechercher une pièce, un compte" className="h-11 w-full rounded-xl border border-gray-200 bg-white pl-9 pr-3" />
+      </div>
+
+      <div className="rounded-2xl border border-gray-200 bg-white md:overflow-x-auto">
+        <table className="table-cards w-full text-left text-sm">
+          <thead className="bg-gray-50 text-xs font-semibold text-gray-500">
+            <tr>
+              <th className="px-4 py-3">Pièce</th>
+              <th className="px-4 py-3">Date</th>
+              <th className="px-4 py-3">Libellé</th>
+              <th className="px-4 py-3">Compte</th>
+              <th className="px-4 py-3 text-right">Débit</th>
+              <th className="px-4 py-3 text-right">Crédit</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {loading ? (
+              <tr><td colSpan={6} className="px-4 py-10 text-center text-gray-500">Chargement…</td></tr>
+            ) : visible.length === 0 ? (
+              <tr><td colSpan={6} className="px-4 py-10 text-center text-gray-500">Aucune écriture sur cette période.</td></tr>
+            ) : (
+              visible.map((e, k) => (
+                <tr key={k}>
+                  <td className="px-4 py-2.5 font-medium text-ink">{e.piece}</td>
+                  <td className="px-4 py-2.5 text-gray-600">{new Date(e.date).toLocaleDateString("fr-FR")}</td>
+                  <td className="px-4 py-2.5 text-gray-600">{e.label}</td>
+                  <td className="px-4 py-2.5 text-gray-600">{e.account}</td>
+                  <td className="px-4 py-2.5 text-right font-medium text-ink">{e.debit ? formatCurrency(e.debit) : ""}</td>
+                  <td className="px-4 py-2.5 text-right font-medium text-ink">{e.credit ? formatCurrency(e.credit) : ""}</td>
                 </tr>
-              )}
-            </tbody>
-            {/* Totals row */}
-            <tfoot className="bg-gray-50 border-t-2 border-gray-200">
-              <tr>
-                <td colSpan={4} className="py-3 px-4 font-bold text-gray-700 text-right">TOTAUX</td>
-                <td className="py-3 px-4 text-right font-bold text-red-600">{formatCurrency(totalDebits)}</td>
-                <td className="py-3 px-4 text-right font-bold text-green-600">{formatCurrency(totalCredits)}</td>
-                <td></td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
+              ))
+            )}
+          </tbody>
+        </table>
       </div>
     </div>
   );
 }
 
+function Kpi({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div className={`rounded-2xl p-3 sm:p-4 ${strong ? "bg-sky-900 text-white" : "border border-gray-200 bg-white"}`}>
+      <p className={`text-xs ${strong ? "text-sky-300" : "text-gray-500"}`}>{label}</p>
+      <p className={`mt-1 truncate font-display text-base font-bold sm:text-xl ${strong ? "" : "text-ink"}`}>{value}</p>
+    </div>
+  );
+}

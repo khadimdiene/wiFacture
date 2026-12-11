@@ -125,8 +125,8 @@ export function ClientList() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-gray-700">
+        <div className="md:overflow-x-auto">
+          <table className="table-cards w-full text-left text-sm text-gray-700">
             <thead className="bg-gray-50 text-gray-500 font-semibold uppercase text-xs">
               <tr>
                 <th className="py-3 px-4 border-b border-gray-200">Nom / Entreprise</th>
@@ -168,7 +168,7 @@ export function ClientList() {
                     </div>
                   </td>
                   <td className="py-3 px-4 text-right">
-                    <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="flex items-center justify-end gap-2 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
                       <Link 
                         href={`/contacts/${client.id}`}
                         className="p-1.5 text-gray-400 hover:text-sky-600 rounded-md hover:bg-sky-50 transition-colors"
