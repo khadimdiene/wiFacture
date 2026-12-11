@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Menu, X } from "lucide-react";
+import { Logo } from "@/components/ui/Logo";
 
 const LINKS = [
   { href: "#fonctions", label: "Fonctions" },
@@ -17,7 +18,7 @@ export function LandingNav() {
     <header className="sticky top-0 z-50 border-b border-sky-900/10 bg-white/95 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5">
         <Link href="/" className="flex items-center gap-2.5">
-          <img src="https://res.cloudinary.com/dwp4isflu/image/upload/v1783543056/logo_anime_1_yqs3cu.png" alt="" className="h-9 w-9 rounded-xl" />
+          <Logo className="h-9 w-9" />
           <span className="font-display text-xl font-bold text-sky-900">WiFacture</span>
         </Link>
 

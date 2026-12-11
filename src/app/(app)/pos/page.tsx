@@ -12,10 +12,10 @@ import type { Product } from "@/lib/types";
 
 type Method = "Espèces" | "Wave" | "Orange Money" | "Carte";
 const METHODS: { id: Method; icon: typeof Banknote; tone: string }[] = [
-  { id: "Espèces", icon: Banknote, tone: "peer-checked:bg-emerald-600" },
+  { id: "Espèces", icon: Banknote, tone: "peer-checked:bg-sky-600" },
   { id: "Wave", icon: Smartphone, tone: "peer-checked:bg-[#1dc3f3]" },
   { id: "Orange Money", icon: Smartphone, tone: "peer-checked:bg-[#ff7900]" },
-  { id: "Carte", icon: CreditCard, tone: "peer-checked:bg-sky-700" },
+  { id: "Carte", icon: CreditCard, tone: "peer-checked:bg-ink" },
 ];
 
 interface CartLine {
@@ -201,7 +201,7 @@ export default function PosPage() {
               <button
                 key={c || "all"}
                 onClick={() => setCategory(c)}
-                className={`h-10 shrink-0 rounded-full px-4 text-sm font-medium ${category === c ? "bg-sky-800 text-white" : "border border-gray-200 bg-white text-ink"}`}
+                className={`h-10 shrink-0 rounded-full px-4 text-sm font-medium ${category === c ? "bg-sky-600 text-white" : "border border-gray-200 bg-white text-ink"}`}
               >
                 {c || "Tout"}
               </button>
@@ -413,7 +413,7 @@ function CartPanel(props: {
       <button
         onClick={onCheckout}
         disabled={cart.length === 0 || paying || !canWrite || (change !== null && change < 0)}
-        className="mt-5 h-14 w-full rounded-2xl bg-cash text-lg font-bold text-white shadow-sm transition-transform active:scale-[0.98] disabled:opacity-40"
+        className="mt-5 h-14 w-full rounded-2xl bg-wax text-lg font-bold text-ink shadow-sm hover:bg-wax-dark transition-transform active:scale-[0.98] disabled:opacity-40"
       >
         {paying ? "Encaissement…" : `Encaisser ${total ? formatCurrency(total) : ""}`}
       </button>

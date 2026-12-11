@@ -4,6 +4,7 @@ import { Check, Mail, Phone, MessageCircle } from "lucide-react";
 import { LandingNav } from "@/components/landing/LandingNav";
 import { Pricing } from "@/components/landing/Pricing";
 import { TRIAL_DAYS, whatsappLink } from "@/lib/plans";
+import { Logo } from "@/components/ui/Logo";
 
 export default function LandingPage() {
   return (
@@ -166,7 +167,7 @@ export default function LandingPage() {
         <div className="mx-auto grid max-w-6xl gap-10 md:grid-cols-[1.4fr_1fr_1fr]">
           <div>
             <div className="flex items-center gap-2.5">
-              <img src="https://res.cloudinary.com/dwp4isflu/image/upload/v1783543056/logo_anime_1_yqs3cu.png" alt="" className="h-9 w-9 rounded-xl" />
+              <Logo className="h-9 w-9" />
               <span className="font-display text-xl font-bold text-white">WiFacture</span>
             </div>
             <p className="mt-4 max-w-xs text-sm leading-relaxed">Caisse, stock et factures pour les commerçants d'Afrique de l'Ouest.</p>
@@ -288,27 +289,38 @@ function PhotoWithNote({ src, alt, note }: { src: string; alt: string; note: Rea
 }
 
 function CashMock() {
+  const methods = ["Espèces", "Wave", "Orange Money", "Carte"];
   return (
-    <div className="rounded-[32px] bg-sky-900 p-6 text-white sm:p-8">
-      <p className="text-sm text-sky-300">Total à payer</p>
-      <p className="font-display text-5xl font-bold tracking-tight">14 150 F</p>
-      <div className="mt-6 grid grid-cols-2 gap-2.5 text-sm font-semibold">
-        <span className="rounded-2xl bg-emerald-600 py-3.5 text-center">Espèces</span>
-        <span className="rounded-2xl bg-white/10 py-3.5 text-center">Wave</span>
-        <span className="rounded-2xl bg-white/10 py-3.5 text-center">Orange Money</span>
-        <span className="rounded-2xl bg-white/10 py-3.5 text-center">Carte</span>
+    <div className="rounded-[28px] border border-gray-200 bg-white p-6 shadow-[0_24px_60px_-30px_rgba(71,10,110,0.35)] sm:p-8">
+      <div className="flex items-baseline justify-between gap-4">
+        <p className="text-sm font-medium text-gray-500">Total à payer</p>
+        <p className="text-xs text-gray-400">4 articles</p>
       </div>
-      <div className="mt-5 grid grid-cols-2 gap-2.5">
-        <div className="rounded-2xl bg-white/5 p-4">
-          <p className="text-xs text-sky-300">Reçu</p>
-          <p className="font-display text-2xl font-bold">15 000 F</p>
-        </div>
-        <div className="rounded-2xl bg-white p-4 text-ink">
-          <p className="text-xs text-gray-500">Monnaie à rendre</p>
-          <p className="font-display text-2xl font-bold text-cash">850 F</p>
-        </div>
+      <p className="mt-1 font-display text-5xl font-extrabold tracking-tight text-ink tabular-nums">14 150 F</p>
+
+      <div className="mt-6 grid grid-cols-2 gap-2 text-sm font-semibold">
+        {methods.map((m, i) => (
+          <span
+            key={m}
+            className={`rounded-xl py-3 text-center ${i === 0 ? "bg-sky-600 text-white" : "border border-gray-200 text-gray-600"}`}
+          >
+            {m}
+          </span>
+        ))}
       </div>
-      <p className="mt-5 rounded-2xl bg-cash py-4 text-center text-lg font-bold">Encaisser</p>
+
+      <dl className="mt-6 divide-y divide-dashed divide-gray-200 rounded-2xl bg-gray-50 px-4">
+        <div className="flex items-center justify-between py-3">
+          <dt className="text-sm text-gray-500">Reçu du client</dt>
+          <dd className="font-display text-xl font-bold text-ink tabular-nums">15 000 F</dd>
+        </div>
+        <div className="flex items-center justify-between py-3">
+          <dt className="text-sm font-semibold text-ink">Monnaie à rendre</dt>
+          <dd className="font-display text-3xl font-extrabold text-sky-700 tabular-nums">850 F</dd>
+        </div>
+      </dl>
+
+      <p className="mt-5 rounded-xl bg-wax py-4 text-center text-lg font-bold text-ink">Encaisser</p>
     </div>
   );
 }

@@ -1,39 +1,45 @@
 @import "tailwindcss";
 
 /*
- * Identité WiFacture
- * - Indigo : couleur de marque (teinture indigo d'Afrique de l'Ouest)
- * - Wax    : jaune des actions principales
- * La palette « sky » de Tailwind est redéfinie sur l'indigo de la marque :
- * toute l'application (qui utilise sky-*) adopte ainsi la nouvelle identité.
+ * Identité WiFacture — reprise des couleurs du logo
+ * - Violet (#8200cb) : couleur de marque, navigation, liens, montants
+ * - Ambre  (#f5a524) : actions principales (Encaisser, Payer, Créer)
+ * La palette « sky » de Tailwind est redéfinie sur le violet de la marque :
+ * toute l'application (qui utilise sky-*) adopte ainsi l'identité.
  */
 @theme {
   --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
-  --font-display: var(--font-display-face), var(--font-body), ui-sans-serif, sans-serif;
+  --font-display: var(--font-body), ui-sans-serif, system-ui, sans-serif;
   --font-receipt: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
-  --color-sky-50: #eef1fb;
-  --color-sky-100: #dce2f7;
-  --color-sky-200: #b9c4ee;
-  --color-sky-300: #8e9ee0;
-  --color-sky-400: #5f73cc;
-  --color-sky-500: #3a50b5;
-  --color-sky-600: #2a3d98;
-  --color-sky-700: #233379;
-  --color-sky-800: #1d2a63;
-  --color-sky-900: #18224f;
-  --color-sky-950: #10173a;
+  --color-sky-50: #faf5ff;
+  --color-sky-100: #f3e7fe;
+  --color-sky-200: #e6cefd;
+  --color-sky-300: #d2a6fa;
+  --color-sky-400: #b46ef3;
+  --color-sky-500: #9a35e6;
+  --color-sky-600: #8200cb;
+  --color-sky-700: #6d00ab;
+  --color-sky-800: #59078a;
+  --color-sky-900: #470a6e;
+  --color-sky-950: #2b0245;
 
-  --color-ink: #141a33;
-  --color-wax: #f2b01e;
-  --color-wax-dark: #d89a0c;
-  --color-wax-light: #fdf1d3;
-  --color-cash: #1f9d55;
+  --color-ink: #1f1530;
+  --color-wax: #f5a524;
+  --color-wax-dark: #e08e0b;
+  --color-wax-light: #fef4de;
+  /* « cash » = montants encaissés, dans le violet de la marque */
+  --color-cash: #6d00ab;
+}
+
+/* Dégradé du logo (violet → rose → ambre), utilisé avec parcimonie */
+.bg-brand-gradient {
+  background-image: linear-gradient(100deg, #8200cb 0%, #cb5d9b 55%, #f5a524 100%);
 }
 
 :root {
-  --background: #f6f7fb;
-  --foreground: #141a33;
+  --background: #f7f5fb;
+  --foreground: #1f1530;
 }
 
 html {

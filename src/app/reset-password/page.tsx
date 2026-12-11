@@ -72,7 +72,7 @@ export default function ResetPasswordPage() {
               <span className="text-sm font-medium text-gray-700">Confirmez-le</span>
               <input type="password" autoComplete="new-password" className={input} value={confirm} onChange={(e) => setConfirm(e.target.value)} />
             </label>
-            <button type="submit" disabled={loading} className="h-12 w-full rounded-xl bg-sky-800 font-semibold text-white disabled:opacity-60">
+            <button type="submit" disabled={loading} className="h-12 w-full rounded-xl bg-sky-600 font-semibold text-white disabled:opacity-60">
               {loading ? "Enregistrement…" : "Enregistrer le mot de passe"}
             </button>
           </form>

@@ -94,7 +94,7 @@ export default function ReportingPage() {
             <button
               key={p.id}
               onClick={() => setPeriod(p.id)}
-              className={`h-9 shrink-0 rounded-full px-3.5 text-sm font-medium ${period === p.id ? "bg-sky-800 text-white" : "border border-gray-200 bg-white text-ink"}`}
+              className={`h-9 shrink-0 rounded-full px-3.5 text-sm font-medium ${period === p.id ? "bg-sky-600 text-white" : "border border-gray-200 bg-white text-ink"}`}
             >
               {p.label}
             </button>

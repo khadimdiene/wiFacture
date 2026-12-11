@@ -151,7 +151,7 @@ export default function InventoryPage() {
           <h2 className="font-display text-2xl font-bold text-ink">Stock</h2>
         </div>
         {canWrite && (
-          <Button onClick={openCreate} disabled={limitReached} className="h-11 gap-2 rounded-xl bg-sky-700 px-4 hover:bg-sky-800">
+          <Button onClick={openCreate} disabled={limitReached} className="h-11 gap-2 rounded-xl bg-sky-600 px-4 hover:bg-sky-700">
             <Plus className="h-4 w-4" /> Ajouter un produit
           </Button>
         )}
@@ -191,7 +191,7 @@ export default function InventoryPage() {
         <EmptyState
           title="Aucun produit dans cette boutique"
           text="Ajoutez vos produits avec leur prix et leur quantité : ils apparaîtront aussitôt dans la caisse."
-          action={canWrite && <Button onClick={openCreate} className="rounded-xl bg-sky-700 hover:bg-sky-800">Ajouter un produit</Button>}
+          action={canWrite && <Button onClick={openCreate} className="rounded-xl bg-sky-600 hover:bg-sky-700">Ajouter un produit</Button>}
         />
       ) : filtered.length === 0 ? (
         <p className="py-10 text-center text-sm text-gray-500">Aucun produit ne correspond à votre recherche.</p>
@@ -212,7 +212,7 @@ export default function InventoryPage() {
                 {p.track_stock ? (
                   <span
                     className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                      p.stock === 0 ? "bg-red-50 text-red-700" : isLow(p) ? "bg-wax-light text-amber-900" : "bg-emerald-50 text-emerald-700"
+                      p.stock === 0 ? "bg-red-50 text-red-700" : isLow(p) ? "bg-wax-light text-amber-900" : "bg-sky-50 text-sky-700"
                     }`}
                   >
                     {isLow(p) && <AlertTriangle className="h-3 w-3" />}
@@ -311,7 +311,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
   return (
     <button
       onClick={onClick}
-      className={`h-11 shrink-0 rounded-xl px-4 text-sm font-medium ${active ? "bg-sky-800 text-white" : "border border-gray-200 bg-white text-ink"}`}
+      className={`h-11 shrink-0 rounded-xl px-4 text-sm font-medium ${active ? "bg-sky-600 text-white" : "border border-gray-200 bg-white text-ink"}`}
     >
       {children}
     </button>

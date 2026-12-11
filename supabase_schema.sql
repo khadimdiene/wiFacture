@@ -442,6 +442,53 @@ create trigger products_store_check before insert or update of store_id on publi
   for each row execute function public.check_product_store();
 
 -- ─────────────────────────────────────────────────────────────────────────────
+-- 6 bis. ANTI-ABUS : un seul essai gratuit par téléphone et par adresse email
+--   Créer plusieurs emails ne donne pas plusieurs essais : le numéro WhatsApp et
+--   l'email « normalisé » (gmail sans points ni +alias) sont mémorisés.
+--   Les emails jetables n'ont pas d'essai (forfait Gratuit directement).
+-- ─────────────────────────────────────────────────────────────────────────────
+create table if not exists public.trial_claims (
+  claim            text primary key,          -- 'phone:221771234567' ou 'email:aminata@gmail.com'
+  organization_id  uuid references public.organizations(id) on delete set null,
+  created_at       timestamptz not null default now()
+);
+alter table public.trial_claims enable row level security;  -- aucune règle : invisible depuis l'application
+
+create or replace function public.normalize_phone(p text)
+returns text language sql immutable set search_path = public as $$
+  select case
+           when d is null or length(d) < 9 then null
+           when d like '00%' then substr(d, 3)
+           when length(d) = 9 then '221' || d        -- numéro sénégalais saisi sans indicatif
+           else d
+         end
+  from (select nullif(regexp_replace(coalesce(p, ''), '\D', '', 'g'), '') as d) s
+$$;
+
+create or replace function public.normalize_email(p text)
+returns text language sql immutable set search_path = public as $$
+  select case when dom in ('gmail.com', 'googlemail.com')
+              then replace(loc, '.', '') || '@gmail.com'
+              else loc || '@' || dom end
+  from (select split_part(split_part(lower(trim(coalesce(p, ''))), '@', 1), '+', 1) as loc,
+               split_part(lower(trim(coalesce(p, ''))), '@', 2) as dom) s
+$$;
+
+create or replace function public.is_disposable_email(p text)
+returns boolean language sql immutable set search_path = public as $$
+  select split_part(lower(trim(coalesce(p, ''))), '@', 2) = any (array[
+    'mailinator.com','yopmail.com','yopmail.fr','yopmail.net','guerrillamail.com','guerrillamail.net',
+    'sharklasers.com','grr.la','10minutemail.com','10minutemail.net','temp-mail.org','tempmail.com',
+    'tempmail.net','tempmailo.com','tempail.com','tmpmail.org','tmpmail.net','trashmail.com','trashmail.de',
+    'getnada.com','nada.email','dispostable.com','maildrop.cc','mohmal.com','fakeinbox.com',
+    'throwawaymail.com','mintemail.com','emailondeck.com','moakt.com','burnermail.io','mailnesia.com',
+    'mytemp.email','inboxkitten.com','mailcatch.com','tempr.email','discard.email','spamgourmet.com',
+    'jetable.org','minuteinbox.com','emailfake.com','email-fake.com','crazymailing.com','mail.tm',
+    'mailpoof.com','tempinbox.com','spambox.us','33mail.com','byom.de','harakirimail.com','luxusmail.org'
+  ])
+$$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
 -- 7. INSCRIPTION : création automatique de l'espace entreprise
 --    (ou rattachement à l'entreprise qui a invité cet email)
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -451,6 +498,10 @@ declare
   v_org uuid;
   v_inv organization_invites%rowtype;
   v_name text;
+  v_phone text;
+  v_email_key text;
+  v_trial boolean;
+  v_claimed integer;
 begin
   insert into profiles (id, email, full_name, phone)
   values (p_user, p_email, coalesce(p_meta->>'full_name', ''), p_meta->>'phone')
@@ -467,13 +518,34 @@ begin
     on conflict do nothing;
     v_org := v_inv.organization_id;
   else
-    -- Nouveau commerçant : nouvel espace avec 14 jours d'essai du forfait Entreprise.
+    -- Nouveau commerçant : nouvel espace avec 14 jours d'essai du forfait Entreprise,
+    -- seulement si ce téléphone et cet email n'ont jamais eu d'essai.
     v_name := coalesce(nullif(trim(p_meta->>'company_name'), ''),
                        nullif(trim(p_meta->>'full_name'), ''),
                        split_part(p_email, '@', 1));
-    insert into organizations (name, owner_id, plan, plan_expires_at, is_trial, phone)
-    values (v_name, p_user, 'entreprise', now() + interval '14 days', true, p_meta->>'phone')
+    v_phone := public.normalize_phone(p_meta->>'phone');
+    v_email_key := public.normalize_email(p_email);
+    v_trial := v_phone is not null
+               and not public.is_disposable_email(p_email)
+               and not exists (select 1 from trial_claims
+                               where claim in ('phone:' || v_phone, 'email:' || v_email_key));
+
+    insert into organizations (name, owner_id, plan, phone)
+    values (v_name, p_user, 'gratuit', p_meta->>'phone')
     returning id into v_org;
+
+    -- Réservation atomique : l'essai n'est accordé que si les DEUX réservations
+    -- (téléphone + email) ont réussi. Deux inscriptions simultanées ne peuvent pas en profiter.
+    if v_trial then
+      insert into trial_claims (claim, organization_id)
+      values ('phone:' || v_phone, v_org), ('email:' || v_email_key, v_org)
+      on conflict (claim) do nothing;
+      get diagnostics v_claimed = row_count;
+      if v_claimed = 2 then
+        update organizations set plan = 'entreprise', plan_expires_at = now() + interval '14 days', is_trial = true
+         where id = v_org;
+      end if;
+    end if;
     insert into organization_members (organization_id, user_id, role) values (v_org, p_user, 'owner');
     insert into stores (organization_id, name) values (v_org, 'Boutique principale');
     insert into company_settings (organization_id, legal_name, email, pro_phone)
@@ -483,6 +555,10 @@ begin
   update profiles set current_org_id = v_org,
                       is_super_admin = is_super_admin or lower(p_email) = 'khadimdiene47@gmail.com'
    where id = p_user;
+  if lower(p_email) = 'khadimdiene47@gmail.com' then
+    update organizations set plan = 'entreprise', plan_expires_at = null, is_trial = false
+     where id = v_org and owner_id = p_user;
+  end if;
   return v_org;
 end $$;
 
@@ -516,8 +592,10 @@ begin
     perform public.setup_user_workspace(u.id, u.email, coalesce(u.raw_user_meta_data, '{}'::jsonb));
   end loop;
 
-  -- Super administrateur de la plateforme.
+  -- Super administrateur de la plateforme : son propre espace est en Entreprise, sans échéance.
   update profiles set is_super_admin = true where lower(email) = 'khadimdiene47@gmail.com';
+  update organizations set plan = 'entreprise', plan_expires_at = null, is_trial = false, status = 'actif'
+   where owner_id in (select id from profiles where is_super_admin);
 
   -- Les données de test créées avant le multi-entreprises sont rattachées
   -- à l'espace du super administrateur.
@@ -868,17 +946,19 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- ── Super administration de la plateforme ──
+drop function if exists public.admin_list_organizations();
 create or replace function public.admin_list_organizations()
 returns table (
-  id uuid, name text, owner_email text, phone text, plan text, effective_plan text,
+  id uuid, name text, owner_email text, owner_name text, phone text, plan text, effective_plan text,
   billing_cycle text, plan_expires_at timestamptz, is_trial boolean, status text,
   stores_count bigint, users_count bigint, products_count bigint,
-  sales_30d numeric, invoices_count bigint, created_at timestamptz
+  sales_30d numeric, invoices_count bigint, paid_total bigint, last_paid_at timestamptz,
+  created_at timestamptz
 ) language plpgsql stable security definer set search_path = public as $$
 begin
   if not public.is_super_admin() then raise exception 'Accès réservé au super administrateur.'; end if;
   return query
-  select o.id, o.name, p.email, o.phone, o.plan, public.org_plan(o.id),
+  select o.id, o.name, p.email, p.full_name, coalesce(o.phone, p.phone), o.plan, public.org_plan(o.id),
          o.billing_cycle, o.plan_expires_at, o.is_trial, o.status,
          (select count(*) from stores s where s.organization_id = o.id),
          (select count(*) from organization_members m where m.organization_id = o.id),
@@ -886,6 +966,8 @@ begin
          (select coalesce(sum(sa.total), 0) from sales sa
            where sa.organization_id = o.id and sa.status = 'validée' and sa.created_at >= now() - interval '30 days'),
          (select count(*) from invoices i where i.organization_id = o.id),
+         (select coalesce(sum(pa.amount), 0)::bigint from payments pa where pa.organization_id = o.id and pa.status = 'payé'),
+         (select max(pa.paid_at) from payments pa where pa.organization_id = o.id and pa.status = 'payé'),
          o.created_at
   from organizations o left join profiles p on p.id = o.owner_id
   order by o.created_at desc;
@@ -936,5 +1018,266 @@ create policy logos_update on storage.objects for update to authenticated
   using (bucket_id = 'logos' and (storage.foldername(name))[1] = (select public.current_org_id())::text);
 create policy logos_delete on storage.objects for delete to authenticated
   using (bucket_id = 'logos' and (storage.foldername(name))[1] = (select public.current_org_id())::text);
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 12. PAIEMENTS EN LIGNE, RENOUVELLEMENTS ET RELANCES
+--   * Le montant est TOUJOURS calculé par la base à partir de la table plans :
+--     le navigateur ne choisit jamais le prix.
+--   * Un paiement n'active le forfait qu'après confirmation du prestataire
+--     (webhook signé + revérification auprès de Wave), via le serveur.
+--   * Le super administrateur peut aussi encaisser à la main (espèces, Wave
+--     reçu sur son téléphone…) et activer le forfait en un clic.
+-- ─────────────────────────────────────────────────────────────────────────────
+create table if not exists public.payments (
+  id               uuid primary key default gen_random_uuid(),
+  organization_id  uuid not null references public.organizations(id) on delete cascade,
+  plan             text not null references public.plans(code),
+  billing_cycle    text not null check (billing_cycle in ('mensuel','annuel')),
+  months           integer not null check (months between 1 and 36),
+  amount           integer not null check (amount >= 0),
+  currency         text not null default 'XOF',
+  provider         text not null check (provider in ('wave','orange_money','manuel')),
+  status           text not null default 'en_attente' check (status in ('en_attente','payé','échoué','expiré')),
+  provider_ref     text,          -- session du prestataire (Wave : cos-…)
+  provider_txn     text,          -- transaction du prestataire (Wave : T_…)
+  checkout_url     text,
+  note             text,
+  created_by       uuid default auth.uid() references auth.users(id) on delete set null,
+  created_at       timestamptz not null default now(),
+  paid_at          timestamptz,
+  period_end       timestamptz
+);
+create index if not exists payments_org_idx on public.payments(organization_id, created_at desc);
+create unique index if not exists payments_provider_ref_idx on public.payments(provider, provider_ref) where provider_ref is not null;
+
+alter table public.payments enable row level security;
+drop policy if exists payments_select on public.payments;
+create policy payments_select on public.payments for select to authenticated
+  using (public.can_admin(organization_id) or public.is_super_admin());
+-- Aucune règle d'écriture : seules les fonctions ci-dessous et le serveur écrivent.
+
+create table if not exists public.billing_reminders (
+  organization_id  uuid not null references public.organizations(id) on delete cascade,
+  kind             text not null,          -- J-7, J-3, J-1, expire
+  expires_at       timestamptz not null,
+  channel          text not null default 'email',
+  sent_at          timestamptz not null default now(),
+  primary key (organization_id, kind, expires_at)
+);
+alter table public.billing_reminders enable row level security;
+
+-- Prix d'un forfait pour une période (null = combinaison non vendue).
+create or replace function public.plan_price(p_plan text, p_cycle text)
+returns integer language sql stable security definer set search_path = public as $$
+  select case p_cycle when 'annuel' then price_yearly when 'mensuel' then price_monthly end
+  from plans where code = p_plan and code <> 'gratuit'
+$$;
+
+-- Applique une période payée à une entreprise.
+--   * même forfait encore actif (essai compris) : la période s'ajoute à la fin de l'actuelle ;
+--   * changement de forfait : les jours restants sont convertis au prorata du prix annuel.
+create or replace function public.apply_subscription(p_org uuid, p_plan text, p_cycle text, p_months integer)
+returns timestamptz language plpgsql security definer set search_path = public as $$
+declare
+  o organizations%rowtype;
+  v_old integer;
+  v_new integer;
+  v_base timestamptz := now();
+  v_end timestamptz;
+begin
+  select * into o from organizations where id = p_org for update;
+  if not found then raise exception 'Entreprise introuvable.'; end if;
+  if p_plan not in (select code from plans where code <> 'gratuit') then raise exception 'Forfait invalide.'; end if;
+
+  if o.plan_expires_at is not null and o.plan_expires_at > now() and o.plan <> 'gratuit' then
+    if o.plan = p_plan then
+      v_base := o.plan_expires_at;
+    elsif not o.is_trial then
+      select price_yearly into v_old from plans where code = o.plan;
+      select price_yearly into v_new from plans where code = p_plan;
+      if coalesce(v_old, 0) > 0 and coalesce(v_new, 0) > 0 then
+        v_base := now() + (o.plan_expires_at - now()) * (v_old::numeric / v_new);
+      end if;
+    end if;
+  end if;
+
+  v_end := v_base + make_interval(months => p_months);
+  update organizations
+     set plan = p_plan, billing_cycle = p_cycle, plan_expires_at = v_end, is_trial = false
+   where id = p_org;
+  return v_end;
+end $$;
+
+-- Étape 1 (appelée par le serveur au nom de l'utilisateur) : créer un paiement en attente.
+create or replace function public.billing_start_payment(p_plan text, p_cycle text, p_provider text default 'wave')
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_org uuid := public.current_org_id();
+  v_amount integer;
+  v_recent integer;
+  v_pay payments%rowtype;
+begin
+  if auth.uid() is null or v_org is null then raise exception 'Non connecté.'; end if;
+  if not public.can_admin(v_org) then
+    raise exception 'Seul le propriétaire ou un administrateur peut payer l''abonnement.';
+  end if;
+  if p_provider not in ('wave','orange_money') then raise exception 'Moyen de paiement invalide.'; end if;
+  if p_cycle not in ('mensuel','annuel') then raise exception 'Période invalide.'; end if;
+
+  v_amount := public.plan_price(p_plan, p_cycle);
+  if v_amount is null or v_amount <= 0 then
+    raise exception 'Ce forfait n''est pas disponible pour cette période.';
+  end if;
+
+  select count(*) into v_recent from payments
+   where organization_id = v_org and created_at > now() - interval '1 hour';
+  if v_recent >= 10 then raise exception 'Trop de tentatives de paiement. Réessayez dans une heure.'; end if;
+
+  -- Les anciennes tentatives non abouties sont closes.
+  update payments set status = 'expiré'
+   where organization_id = v_org and status = 'en_attente' and created_at < now() - interval '1 hour';
+
+  insert into payments (organization_id, plan, billing_cycle, months, amount, provider, created_by)
+  values (v_org, p_plan, p_cycle, case when p_cycle = 'annuel' then 12 else 1 end, v_amount, p_provider, auth.uid())
+  returning * into v_pay;
+
+  return jsonb_build_object('id', v_pay.id, 'amount', v_pay.amount, 'currency', v_pay.currency,
+                            'plan', v_pay.plan, 'billing_cycle', v_pay.billing_cycle, 'organization_id', v_org);
+end $$;
+
+-- Étape 2 (serveur uniquement, après vérification auprès du prestataire) : confirmer et activer.
+create or replace function public.billing_confirm_payment(
+  p_payment uuid, p_provider_ref text, p_txn text, p_amount integer, p_currency text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_pay payments%rowtype;
+  v_end timestamptz;
+begin
+  select * into v_pay from payments where id = p_payment for update;
+  if not found then return jsonb_build_object('status', 'introuvable'); end if;
+  if v_pay.status = 'payé' then
+    return jsonb_build_object('status', 'payé', 'period_end', v_pay.period_end, 'deja', true);
+  end if;
+  if v_pay.provider_ref is not null and p_provider_ref is not null and v_pay.provider_ref <> p_provider_ref then
+    update payments set status = 'échoué', note = 'Référence prestataire incohérente' where id = p_payment;
+    return jsonb_build_object('status', 'échoué');
+  end if;
+  if p_amount is distinct from v_pay.amount or upper(coalesce(p_currency, '')) <> v_pay.currency then
+    update payments set status = 'échoué',
+           note = format('Montant reçu incohérent : %s %s au lieu de %s %s', p_amount, p_currency, v_pay.amount, v_pay.currency)
+     where id = p_payment;
+    return jsonb_build_object('status', 'échoué');
+  end if;
+
+  v_end := public.apply_subscription(v_pay.organization_id, v_pay.plan, v_pay.billing_cycle, v_pay.months);
+  update payments
+     set status = 'payé', paid_at = now(), period_end = v_end,
+         provider_ref = coalesce(provider_ref, p_provider_ref), provider_txn = p_txn
+   where id = p_payment;
+  return jsonb_build_object('status', 'payé', 'period_end', v_end);
+end $$;
+
+-- Paiement abandonné, refusé ou expiré (serveur uniquement).
+create or replace function public.billing_close_payment(p_payment uuid, p_status text, p_note text default null)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if p_status not in ('échoué','expiré') then raise exception 'Statut invalide.'; end if;
+  update payments set status = p_status, note = coalesce(p_note, note)
+   where id = p_payment and status = 'en_attente';
+end $$;
+
+-- Super admin : encaisser à la main et activer le forfait en un clic.
+create or replace function public.admin_record_payment(
+  p_org uuid, p_plan text, p_cycle text, p_months integer, p_amount integer,
+  p_method text default 'manuel', p_note text default null
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_end timestamptz;
+begin
+  if not public.is_super_admin() then raise exception 'Accès réservé au super administrateur.'; end if;
+  if p_months is null or p_months not between 1 and 36 then raise exception 'Durée invalide.'; end if;
+  if p_amount is null or p_amount < 0 then raise exception 'Montant invalide.'; end if;
+  if p_method not in ('manuel','wave','orange_money') then raise exception 'Moyen de paiement invalide.'; end if;
+  if p_cycle not in ('mensuel','annuel') then raise exception 'Période invalide.'; end if;
+
+  v_end := public.apply_subscription(p_org, p_plan, p_cycle, p_months);
+  insert into payments (organization_id, plan, billing_cycle, months, amount, provider, status, paid_at, period_end, note, created_by)
+  values (p_org, p_plan, p_cycle, p_months, p_amount, p_method, 'payé', now(), v_end, p_note, auth.uid());
+  return jsonb_build_object('period_end', v_end);
+end $$;
+
+-- Super admin : historique des paiements de toute la plateforme.
+create or replace function public.admin_list_payments(p_limit integer default 200)
+returns table (
+  id uuid, organization_id uuid, organization_name text, plan text, billing_cycle text, months integer,
+  amount integer, provider text, status text, note text, created_at timestamptz, paid_at timestamptz
+) language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_super_admin() then raise exception 'Accès réservé au super administrateur.'; end if;
+  return query
+  select pa.id, pa.organization_id, o.name, pa.plan, pa.billing_cycle, pa.months,
+         pa.amount, pa.provider, pa.status, pa.note, pa.created_at, pa.paid_at
+  from payments pa join organizations o on o.id = pa.organization_id
+  order by pa.created_at desc
+  limit least(greatest(coalesce(p_limit, 200), 1), 1000);
+end $$;
+
+-- Relances (serveur uniquement, appelé chaque jour) : entreprises dont le forfait
+-- expire dans 7, 3 ou 1 jour(s), ou vient d'expirer. Chaque relance n'est envoyée qu'une fois.
+create or replace function public.billing_due_reminders()
+returns table (
+  organization_id uuid, name text, owner_email text, owner_name text, phone text,
+  plan text, plan_name text, is_trial boolean, plan_expires_at timestamptz, kind text
+) language sql stable security definer set search_path = public as $$
+  select x.org_id, x.org_name, x.email, x.full_name, x.tel, x.plan_code, x.pl_name, x.trial, x.expires, x.k
+  from (
+    select o.id as org_id, o.name as org_name, p.email, p.full_name, coalesce(o.phone, p.phone) as tel,
+           o.plan as plan_code, pl.name as pl_name, o.is_trial as trial, o.plan_expires_at as expires,
+           case when o.plan_expires_at <= now()                     then 'expire'
+                when o.plan_expires_at <= now() + interval '1 day'  then 'J-1'
+                when o.plan_expires_at <= now() + interval '3 days' then 'J-3'
+                when o.plan_expires_at <= now() + interval '7 days' then 'J-7' end as k
+    from organizations o
+    join plans pl on pl.code = o.plan
+    left join profiles p on p.id = o.owner_id
+    where o.plan <> 'gratuit' and o.status = 'actif' and o.plan_expires_at is not null
+      and o.plan_expires_at between now() - interval '5 days' and now() + interval '7 days'
+  ) x
+  where x.k is not null
+    and not exists (select 1 from billing_reminders r
+                    where r.organization_id = x.org_id and r.kind = x.k and r.expires_at = x.expires)
+$$;
+
+-- Comptes déjà inscrits : leur téléphone et leur email ont déjà « consommé » l'essai.
+insert into public.trial_claims (claim, organization_id)
+select 'email:' || public.normalize_email(p.email), o.id
+from public.organizations o join public.profiles p on p.id = o.owner_id
+where p.email is not null
+on conflict (claim) do nothing;
+insert into public.trial_claims (claim, organization_id)
+select 'phone:' || public.normalize_phone(o.phone), o.id
+from public.organizations o
+where public.normalize_phone(o.phone) is not null
+on conflict (claim) do nothing;
+
+-- Droits : les fonctions « serveur uniquement » ne sont pas appelables depuis le navigateur.
+revoke execute on function public.apply_subscription(uuid, text, text, integer) from public, anon, authenticated;
+revoke execute on function public.billing_confirm_payment(uuid, text, text, integer, text) from public, anon, authenticated;
+revoke execute on function public.billing_close_payment(uuid, text, text) from public, anon, authenticated;
+revoke execute on function public.billing_due_reminders() from public, anon, authenticated;
+grant execute on function public.billing_confirm_payment(uuid, text, text, integer, text) to service_role;
+grant execute on function public.billing_close_payment(uuid, text, text) to service_role;
+grant execute on function public.billing_due_reminders() to service_role;
+grant select, insert, update, delete on public.payments, public.billing_reminders to service_role;
+revoke execute on function public.billing_start_payment(text, text, text) from public, anon;
+grant execute on function public.billing_start_payment(text, text, text) to authenticated;
+revoke execute on function public.admin_record_payment(uuid, text, text, integer, integer, text, text) from public, anon;
+revoke execute on function public.admin_list_payments(integer) from public, anon;
+revoke execute on function public.admin_update_organization(uuid, text, text, timestamptz, text) from public, anon;
+grant execute on function public.admin_record_payment(uuid, text, text, integer, integer, text, text) to authenticated;
+grant execute on function public.admin_list_payments(integer) to authenticated;
+grant execute on function public.plan_price(text, text) to anon, authenticated;
+revoke execute on function public.admin_list_organizations() from public, anon;
+grant execute on function public.admin_list_organizations() to authenticated;
 
 select 'WiFacture multi-entreprises OK' as resultat;

@@ -1,18 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Search, Building2, Store, Users, Wallet, MessageCircle } from "lucide-react";
+import { Search, Building2, Wallet, BadgeCheck, CalendarClock, MessageCircle, ChevronDown } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { friendlyError } from "@/lib/org-context";
 import { PLANS, planByCode, formatFcfa } from "@/lib/plans";
 import { formatCurrency } from "@/lib/utils";
 import { Modal } from "@/components/ui/Modal";
-import { Button } from "@/components/ui/Button";
 
 interface OrgRow {
   id: string;
   name: string;
   owner_email: string | null;
+  owner_name: string | null;
   phone: string | null;
   plan: string;
   effective_plan: string;
@@ -25,23 +25,55 @@ interface OrgRow {
   products_count: number;
   sales_30d: number;
   invoices_count: number;
+  paid_total: number;
+  last_paid_at: string | null;
   created_at: string;
 }
 
-type Filter = "all" | "trial" | "paid" | "free" | "expiring" | "suspended";
+interface PaymentRow {
+  id: string;
+  organization_id: string;
+  organization_name: string;
+  plan: string;
+  billing_cycle: string;
+  months: number;
+  amount: number;
+  provider: string;
+  status: string;
+  note: string | null;
+  created_at: string;
+  paid_at: string | null;
+}
+
+type Filter = "all" | "trial" | "paid" | "expiring" | "expired" | "free" | "suspended";
+
+const DAY = 86_400_000;
+const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://wi-facture.vercel.app";
+const METHOD_LABEL: Record<string, string> = { manuel: "Espèces / virement", wave: "Wave", orange_money: "Orange Money" };
+const fmtDate = (d: string) => new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+
+function waNumber(phone: string | null) {
+  const d = (phone ?? "").replace(/\D/g, "");
+  if (d.length < 9) return null;
+  return d.length === 9 ? `221${d}` : d.replace(/^00/, "");
+}
 
 export default function AdminPage() {
+  const [now] = useState(() => Date.now());
   const [rows, setRows] = useState<OrgRow[]>([]);
+  const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [view, setView] = useState<"orgs" | "payments">("orgs");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [editing, setEditing] = useState<OrgRow | null>(null);
 
   const load = useCallback(async () => {
-    const { data, error: err } = await supabase.rpc("admin_list_organizations");
-    if (err) setError(friendlyError(err.message));
-    setRows((data ?? []) as OrgRow[]);
+    const [orgs, pays] = await Promise.all([supabase.rpc("admin_list_organizations"), supabase.rpc("admin_list_payments", { p_limit: 300 })]);
+    if (orgs.error) setError(friendlyError(orgs.error.message));
+    setRows((orgs.data ?? []) as OrgRow[]);
+    setPayments((pays.data ?? []) as PaymentRow[]);
     setLoading(false);
   }, []);
 
@@ -49,40 +81,49 @@ export default function AdminPage() {
     load();
   }, [load]);
 
+  const daysLeft = useCallback((r: OrgRow) => (r.plan_expires_at ? Math.ceil((new Date(r.plan_expires_at).getTime() - now) / DAY) : null), [now]);
   const isPaid = (r: OrgRow) => !r.is_trial && r.effective_plan !== "gratuit";
-  const daysLeft = (r: OrgRow) => (r.plan_expires_at ? Math.ceil((new Date(r.plan_expires_at).getTime() - Date.now()) / 86_400_000) : null);
+  const isExpired = (r: OrgRow) => r.plan !== "gratuit" && r.effective_plan === "gratuit";
 
-  // Revenu annuel récurrent estimé des abonnements payants en cours.
+  const match = useCallback(
+    (r: OrgRow, f: Filter) => {
+      switch (f) {
+        case "trial": return r.is_trial && r.effective_plan !== "gratuit";
+        case "paid": return isPaid(r);
+        case "expiring": return r.effective_plan !== "gratuit" && (daysLeft(r) ?? 99) <= 15;
+        case "expired": return isExpired(r);
+        case "free": return r.effective_plan === "gratuit";
+        case "suspended": return r.status === "suspendu";
+        default: return true;
+      }
+    },
+    [daysLeft],
+  );
+
+  const monthStart = new Date(now);
+  monthStart.setDate(1);
+  monthStart.setHours(0, 0, 0, 0);
+  const paidThisMonth = payments.filter((p) => p.status === "payé" && p.paid_at && new Date(p.paid_at) >= monthStart).reduce((s, p) => s + p.amount, 0);
   const arr = rows.filter(isPaid).reduce((sum, r) => {
     const p = planByCode(r.effective_plan);
     return sum + (r.billing_cycle === "annuel" ? p.priceYearly ?? 0 : (p.priceMonthly ?? 0) * 12);
   }, 0);
 
-  const counts = {
-    all: rows.length,
-    trial: rows.filter((r) => r.is_trial && r.effective_plan !== "gratuit").length,
-    paid: rows.filter(isPaid).length,
-    free: rows.filter((r) => r.effective_plan === "gratuit").length,
-    expiring: rows.filter((r) => isPaid(r) && (daysLeft(r) ?? 99) <= 15).length,
-    suspended: rows.filter((r) => r.status === "suspendu").length,
-  };
-
-  const visible = useMemo(
-    () =>
-      rows.filter((r) => {
-        const q = search.toLowerCase();
-        if (q && !r.name.toLowerCase().includes(q) && !(r.owner_email ?? "").toLowerCase().includes(q) && !(r.phone ?? "").includes(q)) return false;
-        switch (filter) {
-          case "trial": return r.is_trial && r.effective_plan !== "gratuit";
-          case "paid": return isPaid(r);
-          case "free": return r.effective_plan === "gratuit";
-          case "expiring": return isPaid(r) && (daysLeft(r) ?? 99) <= 15;
-          case "suspended": return r.status === "suspendu";
-          default: return true;
-        }
-      }),
-    [rows, search, filter],
+  const q = search.trim().toLowerCase();
+  const visible = rows.filter(
+    (r) =>
+      match(r, filter) &&
+      (!q || r.name.toLowerCase().includes(q) || (r.owner_email ?? "").toLowerCase().includes(q) || (r.phone ?? "").includes(q)),
   );
+  const filters: [Filter, string][] = [
+    ["all", "Toutes"],
+    ["expiring", "À relancer"],
+    ["expired", "Expirées"],
+    ["trial", "En essai"],
+    ["paid", "Payantes"],
+    ["free", "Gratuites"],
+    ["suspended", "Suspendues"],
+  ];
 
   if (loading) return <p className="py-16 text-center text-sm text-gray-500">Chargement…</p>;
   if (error) return <p className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>;
@@ -90,121 +131,193 @@ export default function AdminPage() {
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat icon={Building2} label="Entreprises" value={String(rows.length)} />
-        <Stat icon={Wallet} label="Revenu annuel estimé" value={formatFcfa(arr)} />
-        <Stat icon={Store} label="Boutiques" value={String(rows.reduce((s, r) => s + Number(r.stores_count), 0))} />
-        <Stat icon={Users} label="Utilisateurs" value={String(rows.reduce((s, r) => s + Number(r.users_count), 0))} />
+        <Stat icon={Wallet} label="Encaissé ce mois" value={formatFcfa(paidThisMonth)} strong />
+        <Stat icon={BadgeCheck} label="Abonnements payants" value={String(rows.filter(isPaid).length)} />
+        <Stat icon={CalendarClock} label="À relancer (15 j)" value={String(rows.filter((r) => match(r, "expiring")).length)} />
+        <Stat icon={Building2} label="Revenu annuel estimé" value={formatFcfa(arr)} />
       </div>
 
-      <div className="space-y-3">
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Nom, email ou téléphone"
-            className="h-11 w-full rounded-xl border border-gray-200 bg-white pl-9 pr-3 focus:border-sky-500 focus:outline-none"
-          />
-        </div>
-        <div className="-mx-4 flex gap-2 overflow-x-auto px-4 hide-scrollbar sm:mx-0 sm:px-0">
-          {(
-            [
-              ["all", "Toutes"],
-              ["trial", "En essai"],
-              ["paid", "Payantes"],
-              ["expiring", "Expirent sous 15 j"],
-              ["free", "Gratuites"],
-              ["suspended", "Suspendues"],
-            ] as [Filter, string][]
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              onClick={() => setFilter(id)}
-              className={`h-9 shrink-0 rounded-full px-3.5 text-sm font-medium ${filter === id ? "bg-sky-800 text-white" : "border border-gray-200 bg-white text-ink"}`}
-            >
-              {label} <span className="opacity-70">{counts[id]}</span>
-            </button>
-          ))}
-        </div>
+      <div className="inline-flex rounded-full border border-gray-200 bg-white p-1 text-sm">
+        {(
+          [
+            ["orgs", `Entreprises (${rows.length})`],
+            ["payments", `Paiements (${payments.length})`],
+          ] as const
+        ).map(([id, label]) => (
+          <button key={id} onClick={() => setView(id)} className={`rounded-full px-4 py-1.5 font-semibold ${view === id ? "bg-sky-600 text-white" : "text-gray-600"}`}>
+            {label}
+          </button>
+        ))}
       </div>
 
-      <ul className="grid gap-3 md:grid-cols-2">
-        {visible.map((r) => {
-          const left = daysLeft(r);
-          return (
-            <li key={r.id} className="rounded-2xl border border-gray-200 bg-white p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="truncate font-display text-base font-bold text-ink">{r.name}</p>
-                  <p className="truncate text-xs text-gray-500">{r.owner_email ?? "—"}{r.phone ? ` · ${r.phone}` : ""}</p>
-                </div>
-                <PlanPill row={r} />
-              </div>
-              <dl className="mt-3 grid grid-cols-4 gap-2 text-center">
-                <Mini label="Boutiques" value={r.stores_count} />
-                <Mini label="Utilisateurs" value={r.users_count} />
-                <Mini label="Produits" value={r.products_count} />
-                <Mini label="Factures" value={r.invoices_count} />
-              </dl>
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
-                <span>Ventes 30 j : <b className="text-ink">{formatCurrency(Number(r.sales_30d))}</b></span>
-                <span>
-                  {r.plan_expires_at
-                    ? left! < 0
-                      ? `Expiré le ${new Date(r.plan_expires_at).toLocaleDateString("fr-FR")}`
-                      : `Jusqu'au ${new Date(r.plan_expires_at).toLocaleDateString("fr-FR")} (${left} j)`
-                    : `Inscrite le ${new Date(r.created_at).toLocaleDateString("fr-FR")}`}
-                </span>
-              </div>
-              <div className="mt-3 flex gap-2">
-                <Button onClick={() => setEditing(r)} className="h-10 flex-1 rounded-xl bg-sky-700 hover:bg-sky-800">
-                  Gérer l'abonnement
-                </Button>
-                {r.phone && (
-                  <a
-                    href={`https://wa.me/${r.phone.replace(/\D/g, "")}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-gray-200 text-emerald-600"
-                    aria-label={`Écrire à ${r.name} sur WhatsApp`}
-                  >
-                    <MessageCircle className="h-4 w-4" />
-                  </a>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      {visible.length === 0 && <p className="py-10 text-center text-sm text-gray-500">Aucune entreprise ne correspond.</p>}
+      {view === "payments" ? (
+        <PaymentsList payments={payments} />
+      ) : (
+        <>
+          <div className="space-y-3">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Nom, email ou téléphone"
+                className="h-11 w-full rounded-xl border border-gray-200 bg-white pl-9 pr-3 focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+            <div className="-mx-4 flex gap-2 overflow-x-auto px-4 hide-scrollbar sm:mx-0 sm:px-0">
+              {filters.map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => setFilter(id)}
+                  className={`h-9 shrink-0 rounded-full px-3.5 text-sm font-medium ${filter === id ? "bg-sky-600 text-white" : "border border-gray-200 bg-white text-ink"}`}
+                >
+                  {label} <span className="opacity-70">{rows.filter((r) => match(r, id)).length}</span>
+                </button>
+              ))}
+            </div>
+          </div>
 
-      {editing && <EditSubscription row={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
+          <ul className="grid gap-3 md:grid-cols-2">
+            {visible.map((r) => {
+              const left = daysLeft(r);
+              const wa = waNumber(r.phone);
+              const expired = isExpired(r);
+              const relance = whatsappReminder(r, expired);
+              return (
+                <li key={r.id} className="rounded-2xl border border-gray-200 bg-white p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-display text-base font-bold text-ink">{r.name}</p>
+                      <p className="truncate text-xs text-gray-500">{[r.owner_email, r.phone].filter(Boolean).join(" · ") || "—"}</p>
+                    </div>
+                    <button onClick={() => setEditing(r)} title="Changer le forfait">
+                      <PlanPill row={r} />
+                    </button>
+                  </div>
+                  <p className={`mt-2 text-xs ${expired || (left !== null && left <= 7) ? "font-semibold text-amber-800" : "text-gray-500"}`}>
+                    {r.plan_expires_at
+                      ? expired
+                        ? `${planByCode(r.plan).name} expiré le ${fmtDate(r.plan_expires_at)}`
+                        : `Jusqu'au ${fmtDate(r.plan_expires_at)} · ${left} j`
+                      : r.effective_plan === "gratuit"
+                        ? `Inscrite le ${fmtDate(r.created_at)}`
+                        : "Sans échéance"}
+                  </p>
+                  <dl className="mt-3 grid grid-cols-4 gap-2 text-center">
+                    <Mini label="Boutiques" value={r.stores_count} />
+                    <Mini label="Utilisateurs" value={r.users_count} />
+                    <Mini label="Produits" value={r.products_count} />
+                    <Mini label="Factures" value={r.invoices_count} />
+                  </dl>
+                  <p className="mt-3 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-gray-500">
+                    <span>Ventes 30 j : <b className="text-ink">{formatCurrency(Number(r.sales_30d))}</b></span>
+                    <span>Payé au total : <b className="text-ink">{formatFcfa(Number(r.paid_total ?? 0) || 0)}</b></span>
+                  </p>
+                  <div className="mt-3 flex gap-2">
+                    <button onClick={() => setEditing(r)} className="h-10 flex-1 rounded-xl bg-sky-600 text-sm font-semibold text-white hover:bg-sky-700">
+                      Gérer l&apos;abonnement
+                    </button>
+                    {wa && (
+                      <a
+                        href={`https://wa.me/${wa}?text=${encodeURIComponent(relance)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex h-10 items-center gap-1.5 rounded-xl border border-gray-200 px-3 text-sm font-semibold text-ink hover:bg-gray-50"
+                        title="Envoyer une relance WhatsApp"
+                      >
+                        <MessageCircle className="h-4 w-4 text-sky-600" /> Relancer
+                      </a>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {visible.length === 0 && <p className="py-10 text-center text-sm text-gray-500">Aucune entreprise ne correspond.</p>}
+        </>
+      )}
+
+      {editing && (
+        <SubscriptionModal
+          row={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            load();
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function EditSubscription({ row, onClose, onSaved }: { row: OrgRow; onClose: () => void; onSaved: () => void }) {
-  const [plan, setPlan] = useState(row.is_trial ? "entreprise" : row.plan);
-  const [cycle, setCycle] = useState<"mensuel" | "annuel">(row.billing_cycle);
-  const [expires, setExpires] = useState(row.plan_expires_at ? row.plan_expires_at.slice(0, 10) : "");
-  const [status, setStatus] = useState(row.status);
+function whatsappReminder(r: OrgRow, expired: boolean) {
+  const hello = `Bonjour${r.owner_name ? ` ${r.owner_name}` : ""},`;
+  const link = `${SITE}/settings?tab=billing`;
+  if (r.plan_expires_at && r.plan !== "gratuit") {
+    const what = r.is_trial ? `votre essai WiFacture` : `votre forfait WiFacture ${planByCode(r.plan).name}`;
+    return `${hello} ${what} pour « ${r.name} » ${expired ? "s'est terminé le" : "se termine le"} ${fmtDate(r.plan_expires_at)}. Vous pouvez le renouveler en 1 minute par Wave ici : ${link} — ou répondez à ce message pour payer par Orange Money ou en espèces.`;
+  }
+  return `${hello} c'est l'équipe WiFacture. Comment se passe l'utilisation pour « ${r.name} » ? Le forfait Entreprise (150 000 F/an) vous donne des boutiques et des utilisateurs illimités : ${link}`;
+}
+
+/* ─────────────── Abonnement d'une entreprise ─────────────── */
+
+const QUICK: { plan: string; cycle: "mensuel" | "annuel"; months: number }[] = [
+  { plan: "pro", cycle: "mensuel", months: 1 },
+  { plan: "pro", cycle: "annuel", months: 12 },
+  { plan: "entreprise", cycle: "annuel", months: 12 },
+];
+
+function SubscriptionModal({ row, onClose, onSaved }: { row: OrgRow; onClose: () => void; onSaved: () => void }) {
+  const [choice, setChoice] = useState(() => {
+    const i = QUICK.findIndex((q) => q.plan === (row.is_trial ? "entreprise" : row.plan) && q.cycle === row.billing_cycle);
+    return i >= 0 ? i : 2;
+  });
+  const quick = QUICK[choice];
+  const listPrice = (quick.cycle === "annuel" ? planByCode(quick.plan).priceYearly : planByCode(quick.plan).priceMonthly) ?? 0;
+  const [amount, setAmount] = useState(String(listPrice));
+  const [method, setMethod] = useState("wave");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  // Raccourci : activer une période à partir d'aujourd'hui (ou de l'échéance en cours si elle est future).
-  const extend = (months: number) => {
-    const base = row.plan_expires_at && new Date(row.plan_expires_at) > new Date() && !row.is_trial ? new Date(row.plan_expires_at) : new Date();
-    base.setMonth(base.getMonth() + months);
-    setExpires(base.toISOString().slice(0, 10));
-    setCycle(months >= 12 ? "annuel" : "mensuel");
+  // Réglages avancés
+  const [plan, setPlan] = useState(row.plan);
+  const [expires, setExpires] = useState(row.plan_expires_at ? row.plan_expires_at.slice(0, 10) : "");
+  const [status, setStatus] = useState(row.status);
+
+  const pick = (i: number) => {
+    setChoice(i);
+    const q = QUICK[i];
+    const p = planByCode(q.plan);
+    setAmount(String((q.cycle === "annuel" ? p.priceYearly : p.priceMonthly) ?? 0));
   };
 
-  const save = async () => {
+  const activate = async () => {
     setBusy(true);
+    setError("");
+    const { error: err } = await supabase.rpc("admin_record_payment", {
+      p_org: row.id,
+      p_plan: quick.plan,
+      p_cycle: quick.cycle,
+      p_months: quick.months,
+      p_amount: Math.max(0, Math.round(Number(amount) || 0)),
+      p_method: method,
+      p_note: note.trim() || null,
+    });
+    setBusy(false);
+    if (err) return setError(friendlyError(err.message));
+    onSaved();
+  };
+
+  const saveAdvanced = async () => {
+    setBusy(true);
+    setError("");
     const { error: err } = await supabase.rpc("admin_update_organization", {
       p_org: row.id,
       p_plan: plan,
-      p_billing_cycle: plan === "entreprise" ? "annuel" : cycle,
+      p_billing_cycle: plan === "entreprise" ? "annuel" : row.billing_cycle,
       p_expires_at: plan === "gratuit" || !expires ? null : new Date(expires + "T23:59:59").toISOString(),
       p_status: status,
     });
@@ -216,54 +329,117 @@ function EditSubscription({ row, onClose, onSaved }: { row: OrgRow; onClose: () 
   return (
     <Modal isOpen onClose={onClose} title={row.name}>
       <div className="space-y-5">
-        <div>
-          <p className="mb-2 text-sm font-medium text-gray-700">Forfait</p>
-          <div className="grid grid-cols-3 gap-2">
-            {PLANS.map((p) => (
-              <button
-                key={p.code}
-                onClick={() => setPlan(p.code)}
-                className={`rounded-xl border px-2 py-3 text-sm font-semibold ${plan === p.code ? "border-sky-600 bg-sky-50 text-sky-800" : "border-gray-200 text-ink"}`}
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {plan !== "gratuit" && (
-          <>
-            <div>
-              <p className="mb-2 text-sm font-medium text-gray-700">Paiement reçu : activer</p>
-              <div className="flex flex-wrap gap-2">
-                {plan === "pro" && (
-                  <button onClick={() => extend(1)} className="rounded-full border border-gray-200 px-3 py-1.5 text-sm">
-                    1 mois ({formatFcfa(planByCode("pro").priceMonthly ?? 0)})
-                  </button>
-                )}
-                <button onClick={() => extend(12)} className="rounded-full border border-gray-200 px-3 py-1.5 text-sm">
-                  1 an ({formatFcfa(planByCode(plan).priceYearly ?? 0)})
+        <section className="space-y-3">
+          <p className="text-sm font-semibold text-ink">Activer ou renouveler</p>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {QUICK.map((q, i) => {
+              const p = planByCode(q.plan);
+              const price = q.cycle === "annuel" ? p.priceYearly : p.priceMonthly;
+              return (
+                <button
+                  key={i}
+                  onClick={() => pick(i)}
+                  className={`rounded-xl border px-3 py-3 text-left ${choice === i ? "border-sky-600 bg-sky-50 ring-1 ring-sky-600" : "border-gray-200"}`}
+                >
+                  <span className="block text-sm font-bold text-ink">{p.name} · {q.months === 1 ? "1 mois" : "1 an"}</span>
+                  <span className="text-xs text-gray-500">{formatFcfa(price ?? 0)}</span>
                 </button>
-              </div>
-            </div>
-            <label className="block space-y-1.5">
-              <span className="text-sm font-medium text-gray-700">Valable jusqu'au</span>
-              <input type="date" value={expires} onChange={(e) => setExpires(e.target.value)} className="h-11 w-full rounded-xl border border-gray-300 px-3" />
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="space-y-1">
+              <span className="text-xs font-medium text-gray-600">Montant reçu (FCFA)</span>
+              <input inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} className="h-11 w-full rounded-xl border border-gray-300 px-3" />
             </label>
-          </>
-        )}
+            <label className="space-y-1">
+              <span className="text-xs font-medium text-gray-600">Payé par</span>
+              <select value={method} onChange={(e) => setMethod(e.target.value)} className="h-11 w-full rounded-xl border border-gray-300 bg-white px-3">
+                {Object.entries(METHOD_LABEL).map(([k, v]) => (
+                  <option key={k} value={k}>{v}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (facultatif) : n° de transaction, remise…" className="h-11 w-full rounded-xl border border-gray-300 px-3 text-sm" />
+          <p className="text-xs text-gray-500">
+            La période s&apos;ajoute à la fin de l&apos;abonnement en cours. En cas de changement de forfait, les jours restants sont convertis au prorata.
+          </p>
+          <button onClick={activate} disabled={busy} className="h-12 w-full rounded-xl bg-wax text-base font-bold text-ink hover:bg-wax-dark disabled:opacity-60">
+            {busy ? "Activation…" : `Encaisser ${formatFcfa(Number(amount) || 0)} et activer`}
+          </button>
+        </section>
 
-        <label className="flex items-center justify-between rounded-xl border border-gray-200 px-4 py-3">
-          <span className="text-sm font-medium text-ink">Espace suspendu</span>
-          <input type="checkbox" checked={status === "suspendu"} onChange={(e) => setStatus(e.target.checked ? "suspendu" : "actif")} className="h-5 w-5" />
-        </label>
+        <details className="group rounded-xl border border-gray-200">
+          <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-semibold text-ink">
+            Réglages avancés <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" />
+          </summary>
+          <div className="space-y-3 border-t border-gray-100 p-4">
+            <div className="grid grid-cols-3 gap-2">
+              {PLANS.map((p) => (
+                <button
+                  key={p.code}
+                  onClick={() => setPlan(p.code)}
+                  className={`rounded-xl border px-2 py-2.5 text-sm font-semibold ${plan === p.code ? "border-sky-600 bg-sky-50 text-sky-800" : "border-gray-200 text-ink"}`}
+                >
+                  {p.name}
+                </button>
+              ))}
+            </div>
+            {plan !== "gratuit" && (
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-gray-600">Valable jusqu&apos;au (vide = sans échéance)</span>
+                <input type="date" value={expires} onChange={(e) => setExpires(e.target.value)} className="h-11 w-full rounded-xl border border-gray-300 px-3" />
+              </label>
+            )}
+            <label className="flex items-center justify-between rounded-xl border border-gray-200 px-4 py-3">
+              <span className="text-sm text-ink">Suspendre l&apos;espace (lecture seule)</span>
+              <input type="checkbox" checked={status === "suspendu"} onChange={(e) => setStatus(e.target.checked ? "suspendu" : "actif")} className="h-5 w-5" />
+            </label>
+            <button onClick={saveAdvanced} disabled={busy} className="h-11 w-full rounded-xl border border-gray-300 text-sm font-semibold text-ink hover:bg-gray-50 disabled:opacity-60">
+              Enregistrer sans paiement
+            </button>
+          </div>
+        </details>
 
         {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-        <Button onClick={save} disabled={busy || (plan !== "gratuit" && !expires)} className="h-12 w-full rounded-xl bg-sky-700 text-base hover:bg-sky-800">
-          {busy ? "Enregistrement…" : "Enregistrer"}
-        </Button>
       </div>
     </Modal>
+  );
+}
+
+/* ─────────────── Paiements ─────────────── */
+
+function PaymentsList({ payments }: { payments: PaymentRow[] }) {
+  const [onlyPaid, setOnlyPaid] = useState(true);
+  const list = useMemo(() => payments.filter((p) => !onlyPaid || p.status === "payé"), [payments, onlyPaid]);
+  return (
+    <div className="space-y-3">
+      <label className="flex items-center gap-2 text-sm text-gray-600">
+        <input type="checkbox" checked={onlyPaid} onChange={(e) => setOnlyPaid(e.target.checked)} className="h-4 w-4" />
+        Paiements reçus uniquement
+      </label>
+      <ul className="divide-y divide-gray-100 rounded-2xl border border-gray-200 bg-white">
+        {list.map((p) => (
+          <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-3">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-ink">{p.organization_name}</p>
+              <p className="truncate text-xs text-gray-500">
+                {planByCode(p.plan).name} · {p.months >= 12 ? `${p.months / 12} an` : `${p.months} mois`} · {METHOD_LABEL[p.provider] ?? p.provider} · {fmtDate(p.paid_at ?? p.created_at)}
+                {p.note ? ` · ${p.note}` : ""}
+              </p>
+            </div>
+            <div className="shrink-0 text-right">
+              <p className="text-sm font-bold text-ink">{formatFcfa(p.amount)}</p>
+              <p className={`text-[11px] font-semibold ${p.status === "payé" ? "text-sky-700" : "text-gray-400"}`}>
+                {p.status === "payé" ? "Reçu" : p.status === "en_attente" ? "En attente" : "Non abouti"}
+              </p>
+            </div>
+          </li>
+        ))}
+        {list.length === 0 && <li className="px-4 py-10 text-center text-sm text-gray-500">Aucun paiement pour l&apos;instant.</li>}
+      </ul>
+    </div>
   );
 }
 
@@ -273,21 +449,22 @@ function PlanPill({ row }: { row: OrgRow }) {
   const trial = row.is_trial && row.effective_plan !== "gratuit";
   return (
     <span
-      className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
-        trial ? "bg-sky-50 text-sky-800" : p.code === "entreprise" ? "bg-wax text-ink" : p.code === "pro" ? "bg-sky-100 text-sky-800" : "bg-gray-100 text-gray-700"
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${
+        trial ? "bg-sky-50 text-sky-800 ring-1 ring-sky-200" : p.code === "entreprise" ? "bg-wax text-ink" : p.code === "pro" ? "bg-sky-600 text-white" : "bg-gray-100 text-gray-700"
       }`}
     >
       {trial ? `Essai ${p.name}` : p.name}
+      <ChevronDown className="h-3 w-3 opacity-70" />
     </span>
   );
 }
 
-function Stat({ icon: Icon, label, value }: { icon: typeof Store; label: string; value: string }) {
+function Stat({ icon: Icon, label, value, strong }: { icon: typeof Wallet; label: string; value: string; strong?: boolean }) {
   return (
-    <div className="rounded-2xl border border-gray-200 bg-white p-4">
-      <Icon className="h-5 w-5 text-sky-600" />
-      <p className="mt-2 text-xs text-gray-500">{label}</p>
-      <p className="truncate font-display text-lg font-bold text-ink sm:text-xl">{value}</p>
+    <div className={`rounded-2xl border p-4 ${strong ? "border-sky-600 bg-sky-600 text-white" : "border-gray-200 bg-white"}`}>
+      <Icon className={`h-5 w-5 ${strong ? "text-sky-100" : "text-sky-600"}`} />
+      <p className={`mt-2 text-xs ${strong ? "text-sky-100" : "text-gray-500"}`}>{label}</p>
+      <p className={`truncate font-display text-lg font-extrabold sm:text-xl ${strong ? "text-white" : "text-ink"}`}>{value}</p>
     </div>
   );
 }

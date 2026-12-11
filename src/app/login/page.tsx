@@ -7,6 +7,9 @@ import Image from "next/image";
 import { ArrowLeft, Eye, EyeOff, Headset, MailCheck } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { TRIAL_DAYS, whatsappLink } from "@/lib/plans";
+import { Turnstile, TURNSTILE_SITE_KEY } from "@/components/auth/Turnstile";
+import { isDisposableEmail, isValidPhone } from "@/lib/auth-guards";
+import { Logo } from "@/components/ui/Logo";
 
 type Mode = "login" | "register" | "forgot";
 
@@ -14,7 +17,10 @@ function translateAuthError(message: string) {
   if (message.includes("Invalid login credentials")) return "Email ou mot de passe incorrect.";
   if (message.includes("Email not confirmed")) return "Confirmez d'abord votre email : ouvrez le lien reçu dans votre boîte mail.";
   if (message.includes("User already registered")) return "Un compte existe déjà avec cet email. Connectez-vous.";
-  if (message.includes("Password should be")) return "Le mot de passe doit contenir au moins 6 caractères.";
+  if (message.includes("Password should be")) return "Le mot de passe doit contenir au moins 8 caractères, avec des lettres et des chiffres.";
+  if (message.toLowerCase().includes("captcha")) return "La vérification anti-robot a échoué. Patientez une seconde puis réessayez.";
+  if (/email address .* is invalid/i.test(message)) return "Adresse email invalide.";
+  if (message.toLowerCase().includes("weak") || message.toLowerCase().includes("pwned")) return "Ce mot de passe est trop courant. Choisissez-en un autre.";
   if (message.toLowerCase().includes("rate limit")) return "Trop de tentatives. Patientez quelques minutes puis réessayez.";
   return message;
 }
@@ -33,6 +39,26 @@ function AuthContent() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [captcha, setCaptcha] = useState<string | null>(null);
+  const [captchaKey, setCaptchaKey] = useState(0);
+  const [resendIn, setResendIn] = useState(0);
+
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const t = setTimeout(() => setResendIn((n) => n - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resendIn]);
+
+  const resendConfirmation = async () => {
+    setError("");
+    const { error: err } = await supabase.auth.resend({
+      type: "signup",
+      email: email.trim(),
+      options: { emailRedirectTo: `${window.location.origin}/dashboard` },
+    });
+    if (err) setError(translateAuthError(err.message));
+    else setResendIn(60);
+  };
 
   useEffect(() => {
     if (params.get("tab") === "register") setMode("register");
@@ -50,36 +76,54 @@ function AuthContent() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    if (TURNSTILE_SITE_KEY && !captcha) {
+      setError("Patientez une seconde : la vérification anti-robot est en cours.");
+      return;
+    }
     setLoading(true);
+    const captchaToken = captcha ?? undefined;
     try {
       if (mode === "register") {
-        if (password.length < 6) throw new Error("Le mot de passe doit contenir au moins 6 caractères.");
+        if (password.length < 8 || !/[a-zA-Z]/.test(password) || !/\d/.test(password))
+          throw new Error("Le mot de passe doit contenir au moins 8 caractères, avec des lettres et des chiffres.");
+        if (!isValidPhone(phone)) throw new Error("Indiquez votre numéro WhatsApp (9 chiffres minimum).");
+        if (isDisposableEmail(email)) throw new Error("Les adresses email temporaires ne sont pas acceptées. Utilisez votre email habituel.");
         const { data, error: err } = await supabase.auth.signUp({
           email: email.trim(),
           password,
           options: {
             data: { full_name: fullName.trim(), company_name: company.trim(), phone: phone.trim() },
             emailRedirectTo: `${window.location.origin}/dashboard`,
+            captchaToken,
           },
         });
         if (err) throw err;
         if (data.session) router.replace("/dashboard");
-        else setSent("confirm");
+        else {
+          setSent("confirm");
+          setResendIn(60);
+        }
       } else if (mode === "login") {
-        const { error: err } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        const { error: err } = await supabase.auth.signInWithPassword({ email: email.trim(), password, options: { captchaToken } });
         if (err) throw err;
         router.replace("/dashboard");
       } else {
         const { error: err } = await supabase.auth.resetPasswordForEmail(email.trim(), {
           redirectTo: `${window.location.origin}/reset-password`,
+          captchaToken,
         });
         if (err) throw err;
         setSent("reset");
       }
-    } catch (err: any) {
-      setError(translateAuthError(err.message ?? String(err)));
+    } catch (err) {
+      setError(translateAuthError(err instanceof Error ? err.message : String(err)));
     } finally {
       setLoading(false);
+      // Un jeton anti-robot ne sert qu'une fois : on en redemande un.
+      if (TURNSTILE_SITE_KEY) {
+        setCaptcha(null);
+        setCaptchaKey((k) => k + 1);
+      }
     }
   };
 
@@ -105,20 +149,30 @@ function AuthContent() {
 
         <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-8">
           <div className="mb-8 flex items-center gap-3">
-            <img src="https://res.cloudinary.com/dwp4isflu/image/upload/v1783543056/logo_anime_1_yqs3cu.png" alt="" className="h-11 w-11 rounded-xl" />
+            <Logo className="h-11 w-11" />
             <span className="font-display text-2xl font-bold text-ink">WiFacture</span>
           </div>
 
           {sent ? (
-            <div className="rounded-2xl bg-emerald-50 p-6 text-center">
-              <MailCheck className="mx-auto h-10 w-10 text-cash" />
+            <div className="rounded-2xl bg-sky-50 p-6 text-center">
+              <MailCheck className="mx-auto h-10 w-10 text-sky-600" />
               <p className="mt-3 font-display text-lg font-bold text-ink">Vérifiez votre boîte mail</p>
               <p className="mt-2 text-sm text-gray-600">
                 {sent === "confirm"
-                  ? `Nous avons envoyé un lien de confirmation à ${email}. Ouvrez-le pour activer votre compte.`
+                  ? `Nous avons envoyé un lien de confirmation à ${email}. Ouvrez-le pour activer votre compte (pensez à regarder dans les spams).`
                   : `Si un compte existe pour ${email}, vous allez recevoir un lien pour choisir un nouveau mot de passe.`}
               </p>
-              <button onClick={() => switchMode("login")} className="mt-5 text-sm font-semibold text-sky-700 underline">
+              {sent === "confirm" && (
+                <button
+                  onClick={resendConfirmation}
+                  disabled={resendIn > 0}
+                  className="mt-5 w-full rounded-xl border border-sky-200 bg-white py-3 text-sm font-semibold text-sky-700 disabled:text-gray-400"
+                >
+                  {resendIn > 0 ? `Renvoyer l'email dans ${resendIn} s` : "Renvoyer l'email de confirmation"}
+                </button>
+              )}
+              {error && <p className="mt-3 text-sm text-red-700">{error}</p>}
+              <button onClick={() => switchMode("login")} className="mt-4 block w-full text-sm font-semibold text-sky-700 underline">
                 Revenir à la connexion
               </button>
             </div>
@@ -150,7 +204,7 @@ function AuthContent() {
                     </label>
                     <label className="block space-y-1.5">
                       <span className="text-sm font-medium text-gray-700">Téléphone WhatsApp</span>
-                      <input className={input} type="tel" autoComplete="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+221 77 000 00 00" />
+                      <input className={input} type="tel" required autoComplete="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+221 77 000 00 00" />
                     </label>
                   </>
                 )}
@@ -175,11 +229,11 @@ function AuthContent() {
                         className={`${input} pr-11`}
                         type={showPassword ? "text" : "password"}
                         required
-                        minLength={6}
+                        minLength={mode === "register" ? 8 : 6}
                         autoComplete={mode === "login" ? "current-password" : "new-password"}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder={mode === "register" ? "6 caractères minimum" : ""}
+                        placeholder={mode === "register" ? "8 caractères, lettres et chiffres" : ""}
                       />
                       <button
                         type="button"
@@ -193,7 +247,9 @@ function AuthContent() {
                   </label>
                 )}
 
-                <button type="submit" disabled={loading} className="h-12 w-full rounded-xl bg-sky-800 text-base font-semibold text-white hover:bg-sky-900 disabled:opacity-60">
+                <Turnstile key={`${mode}-${captchaKey}`} onToken={setCaptcha} />
+
+                <button type="submit" disabled={loading} className="h-12 w-full rounded-xl bg-sky-600 text-base font-semibold text-white hover:bg-sky-700 disabled:opacity-60">
                   {loading ? "Patientez…" : mode === "login" ? "Se connecter" : mode === "register" ? "Créer mon compte" : "Recevoir le lien"}
                 </button>
               </form>

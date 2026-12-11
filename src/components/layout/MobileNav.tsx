@@ -51,7 +51,7 @@ export function MobileNav() {
                     href={tab.href}
                     className={cn(
                       "-mt-6 flex h-14 w-14 flex-col items-center justify-center rounded-2xl shadow-lg ring-4 ring-white transition-transform active:scale-95",
-                      active ? "bg-sky-800 text-white" : "bg-wax text-ink",
+                      active ? "bg-sky-600 text-white" : "bg-wax text-ink",
                     )}
                     aria-current={active ? "page" : undefined}
                   >

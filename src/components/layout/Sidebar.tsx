@@ -1,30 +1,29 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Lock, LogOut, ShieldAlert, Headset } from "lucide-react";
+import { Lock, LogOut, ShieldAlert, Headset, ChevronDown } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useOrg } from "@/lib/org-context";
 import { whatsappLink } from "@/lib/plans";
 import { cn } from "@/lib/utils";
-import { NAV_SECTIONS, isActive } from "./nav";
+import { NAV_SECTIONS, isActive, type NavItem } from "./nav";
 import { PlanBadge } from "./PlanBadge";
+import { Logo } from "@/components/ui/Logo";
 
 export function Sidebar() {
   const pathname = usePathname();
   const { org, email, fullName, hasModule, roleAllows, isSuperAdmin } = useOrg();
+  const [moreOpen, setMoreOpen] = useState(false);
 
   return (
-    <div className="flex h-full w-full flex-col bg-sky-900 text-sky-100">
+    <div className="flex h-full w-full flex-col border-r border-gray-200 bg-white">
       <div className="flex h-16 shrink-0 items-center gap-3 px-5">
-        <img
-          src="https://res.cloudinary.com/dwp4isflu/image/upload/v1783543056/logo_anime_1_yqs3cu.png"
-          alt=""
-          className="h-8 w-8 rounded-lg bg-white object-cover"
-        />
+        <Logo className="h-9 w-9" />
         <div className="min-w-0">
-          <p className="font-display text-lg font-bold leading-tight text-white">WiFacture</p>
-          <p className="truncate text-xs text-sky-300">{org?.name}</p>
+          <p className="font-display text-lg font-extrabold leading-tight text-ink">WiFacture</p>
+          <p className="truncate text-xs text-gray-500">{org?.name}</p>
         </div>
       </div>
 
@@ -32,42 +31,41 @@ export function Sidebar() {
         {NAV_SECTIONS.map((section) => {
           const items = section.items.filter((i) => roleAllows(i.module));
           if (items.length === 0) return null;
+          const hasActive = items.some((i) => isActive(pathname, i.href));
+          const open = !section.collapsible || moreOpen || hasActive;
           return (
-            <div key={section.title} className="mt-5">
-              <p className="mb-1.5 px-3 text-xs font-semibold text-sky-400">{section.title}</p>
-              <ul className="space-y-0.5">
-                {items.map((item) => {
-                  const active = isActive(pathname, item.href);
-                  const locked = !hasModule(item.module);
-                  return (
-                    <li key={item.href}>
-                      <Link
-                        href={item.href}
-                        className={cn(
-                          "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-wax",
-                          active ? "bg-white text-sky-900" : "text-sky-100 hover:bg-sky-800 hover:text-white",
-                        )}
-                      >
-                        <item.icon className={cn("h-[18px] w-[18px] shrink-0", active ? "text-sky-600" : "text-sky-300")} />
-                        <span className="flex-1 truncate">{item.name}</span>
-                        {locked && <Lock className="h-3.5 w-3.5 text-sky-400" aria-label="Non inclus dans votre forfait" />}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
+            <div key={section.title} className="mt-4">
+              {section.collapsible ? (
+                <button
+                  onClick={() => setMoreOpen((v) => !v)}
+                  aria-expanded={open}
+                  className="mb-1 flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-xs font-semibold text-gray-400 hover:text-gray-600"
+                >
+                  {section.title}
+                  <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
+                </button>
+              ) : (
+                <p className="mb-1 px-3 text-xs font-semibold text-gray-400">{section.title}</p>
+              )}
+              {open && (
+                <ul className="space-y-0.5">
+                  {items.map((item) => (
+                    <NavLink key={item.href} item={item} active={isActive(pathname, item.href)} locked={!hasModule(item.module)} />
+                  ))}
+                </ul>
+              )}
             </div>
           );
         })}
 
         {isSuperAdmin && (
-          <div className="mt-5">
-            <p className="mb-1.5 px-3 text-xs font-semibold text-sky-400">Plateforme</p>
+          <div className="mt-4">
+            <p className="mb-1 px-3 text-xs font-semibold text-gray-400">Plateforme</p>
             <Link
               href="/admin"
               className={cn(
                 "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                isActive(pathname, "/admin") ? "bg-wax text-ink" : "text-sky-100 hover:bg-sky-800",
+                isActive(pathname, "/admin") ? "bg-sky-600 text-white" : "text-gray-700 hover:bg-gray-50",
               )}
             >
               <ShieldAlert className="h-[18px] w-[18px]" />
@@ -77,29 +75,29 @@ export function Sidebar() {
         )}
       </nav>
 
-      <div className="border-t border-sky-800 p-3">
+      <div className="border-t border-gray-100 p-3">
         <div className="mb-2 flex items-center justify-between px-2">
           <PlanBadge />
           <a
             href={whatsappLink("Bonjour, j'ai besoin d'aide sur WiFacture.")}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-200 hover:text-white"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-500 hover:text-sky-700"
           >
             <Headset className="h-3.5 w-3.5" /> Aide
           </a>
         </div>
         <div className="flex items-center gap-3 rounded-lg px-2 py-2">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sky-700 text-sm font-semibold text-white">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sky-100 text-sm font-bold text-sky-700">
             {(fullName || email || "U").charAt(0).toUpperCase()}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium text-white">{fullName || "Mon compte"}</p>
-            <p className="truncate text-xs text-sky-300">{email}</p>
+            <p className="truncate text-sm font-semibold text-ink">{fullName || "Mon compte"}</p>
+            <p className="truncate text-xs text-gray-500">{email}</p>
           </div>
           <button
             onClick={() => supabase.auth.signOut()}
-            className="rounded-md p-2 text-sky-300 hover:bg-sky-800 hover:text-white"
+            className="rounded-md p-2 text-gray-400 hover:bg-gray-50 hover:text-ink"
             title="Se déconnecter"
             aria-label="Se déconnecter"
           >
@@ -108,5 +106,24 @@ export function Sidebar() {
         </div>
       </div>
     </div>
+  );
+}
+
+function NavLink({ item, active, locked }: { item: NavItem; active: boolean; locked: boolean }) {
+  return (
+    <li>
+      <Link
+        href={item.href}
+        aria-current={active ? "page" : undefined}
+        className={cn(
+          "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300",
+          active ? "bg-sky-50 font-semibold text-sky-800" : "font-medium text-gray-700 hover:bg-gray-50 hover:text-ink",
+        )}
+      >
+        <item.icon className={cn("h-[18px] w-[18px] shrink-0", active ? "text-sky-600" : "text-gray-400")} />
+        <span className="flex-1 truncate">{item.name}</span>
+        {locked && <Lock className="h-3.5 w-3.5 text-gray-300" aria-label="Non inclus dans votre forfait" />}
+      </Link>
+    </li>
   );
 }

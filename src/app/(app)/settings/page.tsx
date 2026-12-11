@@ -6,7 +6,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Building, Store as StoreIcon, CreditCard, Users, Upload, X, ImageIcon, CheckCircle2, Pencil, Trash2, Plus, Check } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useOrg, friendlyError } from "@/lib/org-context";
-import { PLANS, planByCode, whatsappLink, formatFcfa, TRIAL_DAYS } from "@/lib/plans";
+import { PLANS, planByCode, whatsappLink, formatFcfa } from "@/lib/plans";
+import { onlinePaymentEnabled, paymentStatus, startWaveCheckout } from "@/lib/billing-client";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
@@ -39,21 +40,21 @@ function SettingsContent() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-5">
-      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 hide-scrollbar sm:mx-0 sm:px-0" role="tablist">
+      <div className="grid grid-cols-4 gap-1 rounded-2xl border border-gray-200 bg-white p-1 sm:inline-grid sm:auto-cols-max sm:grid-flow-col sm:grid-cols-none" role="tablist">
         {TABS.map((t) => (
           <button
             key={t.id}
             role="tab"
             aria-selected={tab === t.id}
             onClick={() => select(t.id)}
-            className={`flex h-10 shrink-0 items-center gap-2 rounded-full px-4 text-sm font-medium ${
-              tab === t.id ? "bg-sky-800 text-white" : "border border-gray-200 bg-white text-ink"
+            className={`flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2 text-[12px] font-semibold sm:flex-row sm:gap-2 sm:px-4 sm:text-sm ${
+              tab === t.id ? "bg-sky-600 text-white" : "text-gray-600 hover:bg-gray-50"
             }`}
           >
             <t.icon className="h-4 w-4" /> {t.label}
           </button>
         ))}
-        <Link href="/hr" className="flex h-10 shrink-0 items-center gap-2 rounded-full border border-gray-200 bg-white px-4 text-sm font-medium text-ink">
+        <Link href="/hr" className="flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2 text-[12px] font-semibold text-gray-600 hover:bg-gray-50 sm:flex-row sm:gap-2 sm:px-4 sm:text-sm">
           <Users className="h-4 w-4" /> Équipe
         </Link>
       </div>
@@ -200,7 +201,7 @@ function CompanyTab() {
               <CheckCircle2 className="h-4 w-4" /> Enregistré
             </span>
           )}
-          <Button type="submit" disabled={saving} className="h-11 rounded-xl bg-sky-700 px-5 hover:bg-sky-800">
+          <Button type="submit" disabled={saving} className="h-11 rounded-xl bg-sky-600 px-5 hover:bg-sky-700">
             {saving ? "Enregistrement…" : "Enregistrer"}
           </Button>
         </div>
@@ -275,7 +276,7 @@ function StoresTab() {
                 <p className="truncate text-xs text-gray-500">{s.location || "Adresse non renseignée"}</p>
               </div>
               {currentStore?.id === s.id ? (
-                <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Active</span>
+                <span className="rounded-full bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-700">Active</span>
               ) : (
                 <button onClick={() => setCurrentStoreId(s.id)} className="rounded-full border border-gray-200 px-2.5 py-1 text-xs font-medium text-ink">
                   Utiliser
@@ -331,7 +332,7 @@ function StoresTab() {
                     Annuler
                   </Button>
                 )}
-                <Button type="submit" disabled={busy || !name.trim()} className="h-11 gap-2 rounded-xl bg-sky-700 px-5 hover:bg-sky-800">
+                <Button type="submit" disabled={busy || !name.trim()} className="h-11 gap-2 rounded-xl bg-sky-600 px-5 hover:bg-sky-700">
                   {editId ? "Enregistrer" : <><Plus className="h-4 w-4" /> Ajouter la boutique</>}
                 </Button>
               </div>
@@ -354,36 +355,120 @@ function StoresTab() {
 
 /* ─────────────── Abonnement ─────────────── */
 
+interface PaymentRow {
+  id: string;
+  plan: string;
+  billing_cycle: string;
+  months: number;
+  amount: number;
+  provider: string;
+  status: string;
+  created_at: string;
+  paid_at: string | null;
+}
+
+const PAY_STATUS: Record<string, { label: string; cls: string }> = {
+  payé: { label: "Payé", cls: "bg-sky-50 text-sky-800" },
+  en_attente: { label: "En attente", cls: "bg-wax-light text-amber-900" },
+  échoué: { label: "Non abouti", cls: "bg-gray-100 text-gray-600" },
+  expiré: { label: "Abandonné", cls: "bg-gray-100 text-gray-600" },
+};
+
 function BillingTab() {
-  const { org, plan, usage, isAdmin } = useOrg();
+  const { org, plan, usage, isAdmin, refresh } = useOrg();
   const [cycle, setCycle] = useState<"mensuel" | "annuel">("annuel");
+  const [waveOn, setWaveOn] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [payments, setPayments] = useState<PaymentRow[]>([]);
+
+  useEffect(() => {
+    onlinePaymentEnabled().then(setWaveOn);
+  }, []);
+
+  useEffect(() => {
+    if (!org || !isAdmin) return;
+    supabase
+      .from("payments")
+      .select("id, plan, billing_cycle, months, amount, provider, status, created_at, paid_at")
+      .eq("organization_id", org.id)
+      .order("created_at", { ascending: false })
+      .limit(20)
+      .then(({ data }) => setPayments((data ?? []) as PaymentRow[]));
+  }, [org, isAdmin]);
+
   if (!org || !plan) return null;
 
   const current = planByCode(plan.code);
-  const expires = org.plan_expires_at ? new Date(org.plan_expires_at).toLocaleDateString("fr-FR") : null;
+  const expiresAt = org.plan_expires_at ? new Date(org.plan_expires_at) : null;
+  const expires = expiresAt?.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+  const expired = org.plan !== "gratuit" && org.effective_plan === "gratuit";
+  const daysLeft = expiresAt ? Math.ceil((expiresAt.getTime() - new Date().getTime()) / 86_400_000) : null;
 
-  const requestLink = (code: string) => {
+  // Forfait à renouveler : l'essai se transforme en Entreprise annuel, sinon le forfait en cours.
+  const renewPlan = org.plan === "gratuit" ? null : org.is_trial ? "entreprise" : org.plan;
+  const renewCycle: "mensuel" | "annuel" = renewPlan === "entreprise" ? "annuel" : org.billing_cycle;
+  const showRenew = isAdmin && renewPlan && (expired || (daysLeft !== null && daysLeft <= 15));
+
+  const whatsappRequest = (code: string, c: "mensuel" | "annuel") => {
     const p = planByCode(code);
-    const price = cycle === "annuel" ? p.priceYearly : p.priceMonthly;
-    return whatsappLink(
-      `Bonjour, je souhaite activer le forfait ${p.name} (${cycle}${price ? `, ${formatFcfa(price)}` : ""}) pour mon entreprise « ${org.name} ».`,
-    );
+    const price = c === "annuel" ? p.priceYearly : p.priceMonthly;
+    return whatsappLink(`Bonjour, je souhaite payer le forfait ${p.name} (${c}${price ? `, ${formatFcfa(price)}` : ""}) pour « ${org.name} ».`);
+  };
+
+  const pay = async (code: string, c: "mensuel" | "annuel") => {
+    setError("");
+    if (!waveOn) {
+      window.open(whatsappRequest(code, c), "_blank", "noopener");
+      return;
+    }
+    setBusy(`${code}-${c}`);
+    try {
+      window.location.href = await startWaveCheckout(code, c);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setBusy(null);
+    }
+  };
+
+  const priceOf = (code: string, c: "mensuel" | "annuel") => {
+    const p = planByCode(code);
+    return c === "annuel" ? p.priceYearly : p.priceMonthly;
   };
 
   return (
     <div className="space-y-5">
-      <div className="rounded-2xl bg-sky-900 p-5 text-white sm:p-6">
-        <p className="text-sm text-sky-300">Forfait actuel</p>
-        <p className="mt-1 font-display text-2xl font-bold">
-          {org.is_trial && org.effective_plan === org.plan ? `Essai ${current.name}` : current.name}
-        </p>
-        <p className="mt-1 text-sm text-sky-200">
-          {org.effective_plan === "gratuit"
-            ? "Gratuit, sans limite de durée."
-            : expires
-              ? `${org.is_trial ? "Essai" : "Valable"} jusqu'au ${expires}`
-              : `Facturation ${org.billing_cycle}`}
-        </p>
+      <PaymentReturn onPaid={refresh} />
+
+      <div className="rounded-2xl border border-gray-200 bg-white p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-sm text-gray-500">Forfait actuel</p>
+            <p className="mt-0.5 font-display text-2xl font-extrabold text-ink">
+              {org.is_trial && !expired ? `Essai ${current.name}` : current.name}
+            </p>
+            <p className={`mt-1 text-sm ${expired || (daysLeft !== null && daysLeft <= 7) ? "font-semibold text-amber-800" : "text-gray-500"}`}>
+              {expired
+                ? `Terminé le ${expires} : votre espace est passé au forfait Gratuit.`
+                : org.effective_plan === "gratuit"
+                  ? "Gratuit, sans limite de durée."
+                  : expires
+                    ? `${org.is_trial ? "Essai" : "Actif"} jusqu'au ${expires}${daysLeft !== null && daysLeft <= 15 ? ` (encore ${daysLeft} jour${daysLeft > 1 ? "s" : ""})` : ""}`
+                    : "Sans date de fin"}
+            </p>
+          </div>
+          {showRenew && renewPlan && (
+            <button
+              onClick={() => pay(renewPlan, renewCycle)}
+              disabled={busy !== null}
+              className="w-full rounded-xl bg-wax px-5 py-3 text-sm font-bold text-ink hover:bg-wax-dark disabled:opacity-60 sm:w-auto"
+            >
+              {busy === `${renewPlan}-${renewCycle}`
+                ? "Ouverture de Wave…"
+                : `${org.is_trial ? "Garder" : expired ? "Réactiver" : "Renouveler"} ${planByCode(renewPlan).name} · ${formatFcfa(priceOf(renewPlan, renewCycle) ?? 0)}`}
+            </button>
+          )}
+        </div>
         <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Usage label="Boutiques" used={usage.stores} max={plan.max_stores} />
           <Usage label="Utilisateurs" used={usage.users} max={plan.max_users} />
@@ -392,8 +477,10 @@ function BillingTab() {
         </dl>
       </div>
 
+      {error && <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
+
       <div className="flex items-center justify-between gap-3">
-        <h2 className="font-display text-lg font-bold text-ink">Changer de forfait</h2>
+        <h2 className="font-display text-lg font-bold text-ink">Choisir un forfait</h2>
         <div className="inline-flex rounded-full border border-gray-200 bg-white p-1 text-sm" role="radiogroup" aria-label="Période de facturation">
           {(["mensuel", "annuel"] as const).map((c) => (
             <button
@@ -401,7 +488,7 @@ function BillingTab() {
               role="radio"
               aria-checked={cycle === c}
               onClick={() => setCycle(c)}
-              className={`rounded-full px-3 py-1.5 font-medium capitalize ${cycle === c ? "bg-sky-800 text-white" : "text-gray-600"}`}
+              className={`rounded-full px-3.5 py-1.5 font-semibold capitalize ${cycle === c ? "bg-sky-600 text-white" : "text-gray-600"}`}
             >
               {c}
             </button>
@@ -411,51 +498,163 @@ function BillingTab() {
 
       <div className="grid gap-3 md:grid-cols-3">
         {PLANS.map((p) => {
-          const price = cycle === "annuel" ? p.priceYearly : p.priceMonthly;
-          const isCurrent = p.code === plan.code && !org.is_trial;
+          const price = priceOf(p.code, cycle);
+          const isCurrent = p.code === org.effective_plan && !org.is_trial;
           const featured = p.code === "entreprise";
+          // Entreprise : uniquement à l'année.
+          const payCycle: "mensuel" | "annuel" = p.code === "entreprise" ? "annuel" : cycle;
+          const payPrice = priceOf(p.code, payCycle);
           return (
-            <div key={p.code} className={`flex flex-col rounded-2xl border p-5 ${featured ? "border-wax bg-wax-light/40" : "border-gray-200 bg-white"}`}>
+            <div key={p.code} className={`flex flex-col rounded-2xl border p-5 ${featured ? "border-sky-300 bg-sky-50/60" : "border-gray-200 bg-white"}`}>
               <p className="font-display text-lg font-bold text-ink">{p.name}</p>
               <p className="text-sm text-gray-500">{p.tagline}</p>
-              <p className="mt-4 font-display text-2xl font-bold text-ink">
-                {price === null ? "Annuel uniquement" : price === 0 ? "0 FCFA" : formatFcfa(price)}
-                {price ? <span className="text-sm font-medium text-gray-500"> / {cycle === "annuel" ? "an" : "mois"}</span> : null}
+              <p className="mt-4 font-display text-2xl font-extrabold text-ink">
+                {price === null ? formatFcfa(p.priceYearly ?? 0) : price === 0 ? "0 FCFA" : formatFcfa(price)}
+                {(price ?? p.priceYearly) ? (
+                  <span className="text-sm font-medium text-gray-500"> / {price === null || cycle === "annuel" ? "an" : "mois"}</span>
+                ) : null}
               </p>
-              {cycle === "annuel" && p.code === "pro" && <p className="text-xs text-cash">2 mois offerts</p>}
-              {p.code === "entreprise" && <p className="text-xs text-gray-500">soit 12 500 FCFA par mois</p>}
+              {cycle === "annuel" && p.code === "pro" && <p className="text-xs font-semibold text-sky-700">2 mois offerts</p>}
+              {p.code === "entreprise" && <p className="text-xs text-gray-500">Paiement annuel · soit 12 500 FCFA par mois</p>}
               <ul className="mt-4 flex-1 space-y-2">
                 {p.features.map((f) => (
                   <li key={f} className="flex gap-2 text-sm text-ink">
-                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-cash" /> {f}
+                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" /> {f}
                   </li>
                 ))}
               </ul>
-              {isCurrent ? (
-                <span className="mt-5 rounded-xl bg-gray-100 py-3 text-center text-sm font-semibold text-gray-600">Votre forfait</span>
-              ) : p.code === "gratuit" ? (
-                <span className="mt-5 py-3 text-center text-xs text-gray-500">Appliqué automatiquement à la fin d'un forfait payant</span>
-              ) : isAdmin ? (
-                <a
-                  href={requestLink(p.code)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className={`mt-5 rounded-xl py-3 text-center text-sm font-semibold ${featured ? "bg-wax text-ink hover:bg-wax-dark" : "bg-sky-700 text-white hover:bg-sky-800"}`}
-                >
-                  Passer au forfait {p.name}
-                </a>
+              {p.code === "gratuit" ? (
+                <span className="mt-5 py-3 text-center text-xs text-gray-500">
+                  {isCurrent ? "Votre forfait actuel" : "Appliqué automatiquement à la fin d'un forfait payant"}
+                </span>
+              ) : !isAdmin ? (
+                <span className="mt-5 py-3 text-center text-xs text-gray-500">Seul le propriétaire peut changer de forfait</span>
               ) : (
-                <span className="mt-5 py-3 text-center text-xs text-gray-500">Demandez au propriétaire de l'entreprise</span>
+                <button
+                  onClick={() => pay(p.code, payCycle)}
+                  disabled={busy !== null || waveOn === null}
+                  className={`mt-5 rounded-xl py-3 text-center text-sm font-bold disabled:opacity-60 ${
+                    featured ? "bg-wax text-ink hover:bg-wax-dark" : "bg-sky-600 text-white hover:bg-sky-700"
+                  }`}
+                >
+                  {busy === `${p.code}-${payCycle}`
+                    ? "Ouverture de Wave…"
+                    : `${isCurrent ? "Prolonger" : "Choisir"} ${p.name} · ${formatFcfa(payPrice ?? 0)}`}
+                </button>
               )}
             </div>
           );
         })}
       </div>
 
-      <p className="text-sm text-gray-500">
-        Paiement par Wave, Orange Money ou virement. Envoyez votre demande sur WhatsApp : votre forfait est activé dès réception du paiement.
-        Chaque nouvelle entreprise profite de {TRIAL_DAYS} jours d'essai du forfait Entreprise.
-      </p>
+      <div className="rounded-2xl border border-gray-200 bg-white p-4 text-sm text-gray-600">
+        {waveOn ? (
+          <>
+            Le paiement se fait sur la page sécurisée de <b className="text-ink">Wave</b>. Votre forfait est activé dès que Wave confirme le paiement ;
+            une période renouvelée s&apos;ajoute à la fin de la période en cours.{" "}
+          </>
+        ) : (
+          <>Le paiement en ligne arrive bientôt. En attendant, envoyez votre demande sur WhatsApp : votre forfait est activé dès réception du paiement. </>
+        )}
+        <a href={whatsappLink(`Bonjour, je souhaite payer mon abonnement WiFacture pour « ${org.name} » par Orange Money ou en espèces.`)} target="_blank" rel="noreferrer" className="font-semibold text-sky-700 underline">
+          Payer par Orange Money ou en espèces
+        </a>
+      </div>
+
+      {isAdmin && payments.length > 0 && (
+        <section>
+          <h2 className="mb-2 font-display text-lg font-bold text-ink">Historique des paiements</h2>
+          <ul className="divide-y divide-gray-100 rounded-2xl border border-gray-200 bg-white">
+            {payments.map((pm) => {
+              const st = PAY_STATUS[pm.status] ?? PAY_STATUS["échoué"];
+              return (
+                <li key={pm.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-ink">
+                      {planByCode(pm.plan).name} · {pm.months >= 12 ? `${pm.months / 12} an${pm.months >= 24 ? "s" : ""}` : `${pm.months} mois`}
+                    </p>
+                    <p className="text-xs text-gray-500">
+                      {new Date(pm.paid_at ?? pm.created_at).toLocaleDateString("fr-FR")} · {pm.provider === "manuel" ? "Espèces / virement" : pm.provider === "wave" ? "Wave" : "Orange Money"}
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="text-sm font-bold text-ink">{formatFcfa(pm.amount)}</p>
+                    <span className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${st.cls}`}>{st.label}</span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
+/** Au retour de la page Wave : vérifie le paiement et affiche le résultat. */
+function PaymentReturn({ onPaid }: { onPaid: () => Promise<void> }) {
+  const params = useSearchParams();
+  const router = useRouter();
+  const id = params.get("paiement");
+  const [state, setState] = useState<{ status: string; period_end?: string | null; error?: string }>({ status: "en_attente" });
+
+  useEffect(() => {
+    if (!id) return;
+    let stop = false;
+    let tries = 0;
+    const check = async () => {
+      try {
+        const res = await paymentStatus(id);
+        if (stop) return;
+        setState({ status: res.status, period_end: res.period_end });
+        if (res.status === "payé") {
+          await onPaid();
+          return;
+        }
+        if (res.status !== "en_attente") return;
+      } catch (err) {
+        if (!stop) setState({ status: "erreur", error: err instanceof Error ? err.message : String(err) });
+        return;
+      }
+      if (++tries < 20) setTimeout(check, 3000);
+    };
+    check();
+    return () => {
+      stop = true;
+    };
+  }, [id, onPaid]);
+
+  if (!id) return null;
+  const close = () => router.replace("/settings?tab=billing", { scroll: false });
+
+  const view =
+    state.status === "payé"
+      ? {
+          cls: "border-sky-200 bg-sky-50 text-sky-900",
+          icon: <CheckCircle2 className="h-5 w-5 shrink-0 text-sky-600" />,
+          text: `Paiement reçu, merci ! Votre forfait est actif${state.period_end ? ` jusqu'au ${new Date(state.period_end).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}` : ""}.`,
+        }
+      : state.status === "en_attente"
+        ? {
+            cls: "border-gray-200 bg-white text-ink",
+            icon: <span className="h-5 w-5 shrink-0 animate-spin rounded-full border-2 border-sky-600 border-t-transparent" />,
+            text: "Vérification du paiement auprès de Wave…",
+          }
+        : {
+            cls: "border-amber-200 bg-wax-light text-amber-900",
+            icon: <X className="h-5 w-5 shrink-0" />,
+            text: state.error ?? "Le paiement n'a pas abouti. Aucun montant n'a été activé : vous pouvez réessayer.",
+          };
+
+  return (
+    <div className={`flex items-start gap-3 rounded-2xl border p-4 text-sm ${view.cls}`} role="status">
+      {view.icon}
+      <p className="flex-1">{view.text}</p>
+      {state.status !== "en_attente" && (
+        <button onClick={close} className="shrink-0 text-xs font-semibold underline">
+          Fermer
+        </button>
+      )}
     </div>
   );
 }
@@ -463,15 +662,15 @@ function BillingTab() {
 function Usage({ label, used, max }: { label: string; used: number; max: number | null }) {
   const pct = max ? Math.min(100, (used / max) * 100) : 0;
   return (
-    <div className="rounded-xl bg-sky-800/60 p-3">
-      <dt className="text-xs text-sky-300">{label}</dt>
-      <dd className="mt-1 font-display text-lg font-bold">
+    <div className="rounded-xl bg-gray-50 p-3">
+      <dt className="text-xs text-gray-500">{label}</dt>
+      <dd className="mt-1 font-display text-lg font-bold text-ink">
         {used}
-        <span className="text-sm font-medium text-sky-300"> / {max ?? "∞"}</span>
+        <span className="text-sm font-medium text-gray-400"> / {max ?? "∞"}</span>
       </dd>
       {max != null && (
-        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-sky-950">
-          <div className={`h-full rounded-full ${pct >= 100 ? "bg-red-400" : "bg-wax"}`} style={{ width: `${pct}%` }} />
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-gray-200">
+          <div className={`h-full rounded-full ${pct >= 100 ? "bg-red-500" : "bg-sky-600"}`} style={{ width: `${pct}%` }} />
         </div>
       )}
     </div>

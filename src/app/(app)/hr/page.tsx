@@ -186,7 +186,7 @@ export default function TeamPage() {
               </div>
               <p className="text-xs text-gray-500">{ROLE_HELP[role]}</p>
               {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-              <Button type="submit" disabled={busy} className="h-11 w-full rounded-xl bg-sky-700 hover:bg-sky-800 sm:w-auto">
+              <Button type="submit" disabled={busy} className="h-11 w-full rounded-xl bg-sky-600 hover:bg-sky-700 sm:w-auto">
                 {busy ? "Envoi…" : "Inviter"}
               </Button>
               <div className="rounded-xl bg-gray-50 p-3 text-sm text-gray-600">

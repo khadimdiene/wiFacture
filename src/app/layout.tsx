@@ -1,14 +1,9 @@
 import type { Metadata, Viewport } from "next";
-import { Bricolage_Grotesque, Instrument_Sans } from "next/font/google";
+import { Figtree } from "next/font/google";
 import "./globals.css";
 
-const display = Bricolage_Grotesque({
-  subsets: ["latin"],
-  variable: "--font-display-face",
-  display: "swap",
-});
-
-const body = Instrument_Sans({
+// Une seule famille, ronde et très lisible sur téléphone, comme les angles arrondis du logo.
+const body = Figtree({
   subsets: ["latin"],
   variable: "--font-body",
   display: "swap",
@@ -23,7 +18,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#1d2a63",
+  themeColor: "#8200cb",
 };
 
 export default function RootLayout({
@@ -32,7 +27,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="fr" className={`${display.variable} ${body.variable} h-full antialiased`}>
+    <html lang="fr" className={`${body.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col font-sans text-ink">{children}</body>
     </html>
   );

@@ -29,38 +29,45 @@ export interface NavItem {
 
 export interface NavSection {
   title: string;
+  /** Section repliée par défaut (outils moins utilisés) */
+  collapsible?: boolean;
   items: NavItem[];
 }
 
+const BRAND = "bg-sky-50 text-sky-700";
+
+// Menu volontairement court : ce qu'un commerçant utilise chaque jour d'abord,
+// le reste rangé dans « Plus d'outils ».
 export const NAV_SECTIONS: NavSection[] = [
   {
-    title: "Vendre",
+    title: "Au quotidien",
     items: [
-      { name: "Tableau de bord", href: "/dashboard", icon: LayoutDashboard, module: "dashboard", tint: "bg-sky-50 text-sky-700" },
+      { name: "Accueil", href: "/dashboard", icon: LayoutDashboard, module: "dashboard", tint: BRAND },
       { name: "Caisse", href: "/pos", icon: MonitorSmartphone, module: "pos", tint: "bg-wax-light text-amber-800" },
-      { name: "Factures", href: "/invoices", icon: FileText, module: "invoices", tint: "bg-sky-50 text-sky-700" },
-      { name: "Devis", href: "/quotes", icon: FileSignature, module: "quotes", tint: "bg-violet-50 text-violet-700" },
-      { name: "Bons de commande", href: "/orders", icon: ClipboardList, module: "orders", tint: "bg-violet-50 text-violet-700" },
-      { name: "Dépôts-ventes", href: "/cessions", icon: Repeat, module: "cessions", tint: "bg-rose-50 text-rose-700" },
+      { name: "Stock", href: "/inventory", icon: Box, module: "inventory", tint: BRAND },
+      { name: "Factures", href: "/invoices", icon: FileText, module: "invoices", tint: BRAND },
+      { name: "Clients", href: "/contacts", icon: Contact, module: "contacts", tint: BRAND },
+      { name: "Rapports", href: "/reporting", icon: BarChart3, module: "reporting", tint: BRAND },
     ],
   },
   {
-    title: "Stock et achats",
+    title: "Plus d'outils",
+    collapsible: true,
     items: [
-      { name: "Stock", href: "/inventory", icon: Box, module: "inventory", tint: "bg-emerald-50 text-emerald-700" },
-      { name: "Achats", href: "/purchases", icon: ShoppingCart, module: "purchases", tint: "bg-emerald-50 text-emerald-700" },
-      { name: "Livraisons", href: "/logistics", icon: Truck, module: "logistics", tint: "bg-orange-50 text-orange-700" },
-      { name: "Fabrication", href: "/manufacturing", icon: Wrench, module: "manufacturing", tint: "bg-orange-50 text-orange-700" },
+      { name: "Devis", href: "/quotes", icon: FileSignature, module: "quotes", tint: BRAND },
+      { name: "Bons de commande", href: "/orders", icon: ClipboardList, module: "orders", tint: BRAND },
+      { name: "Achats", href: "/purchases", icon: ShoppingCart, module: "purchases", tint: BRAND },
+      { name: "Dépôts-ventes", href: "/cessions", icon: Repeat, module: "cessions", tint: BRAND },
+      { name: "Livraisons", href: "/logistics", icon: Truck, module: "logistics", tint: BRAND },
+      { name: "Fabrication", href: "/manufacturing", icon: Wrench, module: "manufacturing", tint: BRAND },
+      { name: "Comptabilité", href: "/accounting", icon: Calculator, module: "accounting", tint: BRAND },
     ],
   },
   {
-    title: "Gérer",
+    title: "Réglages",
     items: [
-      { name: "Clients et fournisseurs", href: "/contacts", icon: Contact, module: "contacts", tint: "bg-sky-50 text-sky-700" },
-      { name: "Rapports", href: "/reporting", icon: BarChart3, module: "reporting", tint: "bg-teal-50 text-teal-700" },
-      { name: "Comptabilité", href: "/accounting", icon: Calculator, module: "accounting", tint: "bg-teal-50 text-teal-700" },
-      { name: "Équipe", href: "/hr", icon: Users, module: "team", tint: "bg-slate-100 text-slate-700" },
-      { name: "Paramètres", href: "/settings", icon: Settings, module: "settings", tint: "bg-slate-100 text-slate-700" },
+      { name: "Équipe", href: "/hr", icon: Users, module: "team", tint: "bg-gray-100 text-gray-700" },
+      { name: "Paramètres", href: "/settings", icon: Settings, module: "settings", tint: "bg-gray-100 text-gray-700" },
     ],
   },
 ];
@@ -69,6 +76,7 @@ export const ALL_NAV_ITEMS = NAV_SECTIONS.flatMap((s) => s.items);
 
 export function titleForPath(pathname: string): string {
   if (pathname.startsWith("/admin")) return "Administration";
+  if (pathname.startsWith("/dashboard")) return "Tableau de bord";
   const hit = ALL_NAV_ITEMS.find((i) => pathname === i.href || pathname.startsWith(i.href + "/"));
   return hit?.name ?? "WiFacture";
 }
