@@ -6,6 +6,7 @@ const CATEGORY: Record<string, string> = { bug: "Problème", question: "Question
 /**
  * Emails du support (facultatifs : sans RESEND_API_KEY / EMAIL_FROM, rien n'est envoyé).
  *  - event « new »    : l'auteur d'une demande prévient l'équipe (SUPPORT_EMAIL), une seule fois par demande.
+ *  - event « reply »  : l'auteur a répondu dans la conversation : l'équipe est prévenue.
  *  - event « update » : le super administrateur prévient l'auteur qu'il a répondu ou résolu.
  */
 export async function POST(request: Request) {
@@ -13,7 +14,7 @@ export async function POST(request: Request) {
     const { user, client } = await requireUser(request);
     const body = (await request.json().catch(() => ({}))) as { id?: unknown; event?: unknown };
     const id = typeof body.id === "string" && /^[0-9a-f-]{36}$/i.test(body.id) ? body.id : null;
-    if (!id || (body.event !== "new" && body.event !== "update")) throw new HttpError(400, "Requête invalide.");
+    if (!id || (body.event !== "new" && body.event !== "update" && body.event !== "reply")) throw new HttpError(400, "Requête invalide.");
     if (!emailConfigured()) return Response.json({ sent: false, reason: "email non configuré" });
 
     const db = serviceClient();
@@ -52,6 +53,27 @@ export async function POST(request: Request) {
       return Response.json({ sent: true });
     }
 
+    if (body.event === "reply") {
+      if (t.user_id !== user.id) throw new HttpError(403, "Accès refusé.");
+      const to = process.env.SUPPORT_EMAIL;
+      if (!to) return Response.json({ sent: false, reason: "SUPPORT_EMAIL manquant" });
+      const { data: last } = await db
+        .from("support_messages")
+        .select("body")
+        .eq("ticket_id", id)
+        .eq("from_admin", false)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const mail = brandedEmail({
+        title: `Nouveau message · demande #${t.number}`,
+        paragraphs: [`De : ${t.full_name ? `${t.full_name} — ` : ""}${t.email}`, `Sujet : ${t.subject}`, last?.body ?? ""],
+        cta: { label: "Répondre depuis l'administration", url: `${SITE_URL}/admin?vue=support` },
+      });
+      await sendEmail(to, `[Support #${t.number}] Nouveau message`, mail.html, mail.text);
+      return Response.json({ sent: true });
+    }
+
     // event « update » : réservé au super administrateur.
     const { data: isAdmin } = await client.rpc("is_super_admin");
     if (isAdmin !== true) throw new HttpError(403, "Accès réservé au super administrateur.");
@@ -64,7 +86,7 @@ export async function POST(request: Request) {
         t.admin_reply ?? (resolved ? "Le problème est corrigé. Merci de nous l'avoir signalé !" : "Nous travaillons sur votre demande."),
       ],
       cta: { label: "Voir ma demande", url: `${SITE_URL}/support` },
-      footnote: "Vous pouvez répondre en créant une nouvelle demande depuis la page Support.",
+      footnote: "Vous pouvez répondre directement depuis la page Support de WiFacture.",
     });
     await sendEmail(t.email, resolved ? `Demande #${t.number} résolue` : `Réponse à votre demande #${t.number}`, mail.html, mail.text);
     return Response.json({ sent: true });

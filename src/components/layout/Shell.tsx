@@ -12,6 +12,7 @@ import { TableCards } from "./TableCards";
 import { ToastProvider } from "@/components/ui/Toast";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { InstallAppBanner } from "@/components/pwa/InstallApp";
+import { TrialEndedModal } from "@/components/billing/TrialEndedModal";
 
 export function Shell({ children }: { children: React.ReactNode }) {
   return (
@@ -70,6 +71,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
         </main>
       </div>
       <MobileNav />
+      <TrialEndedModal />
     </div>
   );
 }

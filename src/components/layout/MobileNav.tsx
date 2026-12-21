@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { NAV_SECTIONS, isActive } from "./nav";
 import { OrgSwitcher } from "./Topbar";
 import { PlanBadge } from "./PlanBadge";
-import { useSupportUnread } from "@/lib/support";
+import { useSupportUnread, useAdminPending } from "@/lib/support";
 
 const TABS = [
   { name: "Accueil", href: "/dashboard", icon: LayoutDashboard, module: "dashboard" as const },
@@ -26,6 +26,7 @@ export function MobileNav() {
   const [open, setOpen] = useState(false);
   const { roleAllows, hasModule, isSuperAdmin, email, org } = useOrg();
   const unread = useSupportUnread();
+  const pending = useAdminPending(isSuperAdmin);
 
   useEffect(() => setOpen(false), [pathname]);
   useEffect(() => {
@@ -87,7 +88,9 @@ export function MobileNav() {
             >
               <span className="relative">
                 <LayoutGrid className="h-5 w-5" />
-                {unread > 0 && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-wax ring-2 ring-white" aria-label="Nouvelle réponse du support" />}
+                {(unread > 0 || pending > 0) && (
+                  <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-wax ring-2 ring-white" aria-label={pending > 0 ? "Demandes de support à traiter" : "Nouvelle réponse du support"} />
+                )}
               </span>
               Tout
             </button>
@@ -151,8 +154,9 @@ export function MobileNav() {
 
             <div className="grid grid-cols-2 gap-2.5 px-5 pb-6 pt-2">
               {isSuperAdmin && (
-                <Link href="/admin" className="col-span-2 flex items-center justify-center gap-2 rounded-xl bg-sky-900 py-3 text-sm font-semibold text-white">
+                <Link href={pending > 0 ? "/admin?vue=support" : "/admin"} className="col-span-2 flex items-center justify-center gap-2 rounded-xl bg-sky-900 py-3 text-sm font-semibold text-white">
                   <ShieldAlert className="h-4 w-4" /> Administration de la plateforme
+                  {pending > 0 && <span className="rounded-full bg-wax px-2 text-xs font-bold text-ink">{pending} à traiter</span>}
                 </Link>
               )}
               <a

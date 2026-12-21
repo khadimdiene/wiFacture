@@ -8,18 +8,31 @@ async function authHeaders(): Promise<Record<string, string>> {
   return { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
 }
 
-export async function onlinePaymentEnabled(): Promise<boolean> {
+export type PayProvider = "fedapay" | "wave";
+export interface PaymentConfig {
+  wave: boolean;
+  fedapay: boolean;
+}
+
+/** Moyens de paiement en ligne activés sur le serveur. */
+export async function paymentConfig(): Promise<PaymentConfig> {
   try {
     const res = await fetch("/api/billing/config", { cache: "no-store" });
-    return Boolean((await res.json()).wave);
+    const body = await res.json();
+    return { wave: Boolean(body.wave), fedapay: Boolean(body.fedapay) };
   } catch {
-    return false;
+    return { wave: false, fedapay: false };
   }
 }
 
-/** Crée le paiement et renvoie l'adresse de la page Wave. */
-export async function startWaveCheckout(plan: string, cycle: "mensuel" | "annuel"): Promise<string> {
-  const res = await fetch("/api/billing/checkout", { method: "POST", headers: await authHeaders(), body: JSON.stringify({ plan, cycle }) });
+export async function onlinePaymentEnabled(): Promise<boolean> {
+  const c = await paymentConfig();
+  return c.wave || c.fedapay;
+}
+
+/** Crée le paiement et renvoie l'adresse de la page de paiement (FedaPay ou Wave). */
+export async function startCheckout(plan: string, cycle: "mensuel" | "annuel", provider?: PayProvider): Promise<string> {
+  const res = await fetch("/api/billing/checkout", { method: "POST", headers: await authHeaders(), body: JSON.stringify({ plan, cycle, provider }) });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || !body.url) throw new Error(body.error ?? "Le paiement n'a pas pu démarrer.");
   return body.url as string;

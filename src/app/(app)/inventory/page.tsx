@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Plus, Search, Minus, Pencil, Trash2, AlertTriangle, Store as StoreIcon, Camera, ScanLine, X } from "lucide-react";
+import { Plus, Search, Minus, Pencil, Trash2, AlertTriangle, Store as StoreIcon, Camera, ScanLine, X, Tags } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useOrg, friendlyError } from "@/lib/org-context";
 import { formatCurrency } from "@/lib/utils";
@@ -17,6 +17,7 @@ import { useToast } from "@/components/ui/Toast";
 import { BarcodeScanner, useScannerInput } from "@/components/scan/BarcodeScanner";
 import { ProductThumb } from "@/components/pos/ProductThumb";
 import { compressImage, storagePathFromUrl } from "@/lib/images";
+import { CategoryPicker, CategoryManager } from "@/components/inventory/CategoryPicker";
 
 /** Photo du formulaire : déjà en ligne (url) ou nouvelle, à envoyer (blob). */
 type Photo = { url?: string; blob?: Blob; preview: string };
@@ -41,6 +42,25 @@ export default function InventoryPage() {
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [scanFor, setScanFor] = useState<"sku" | "search" | null>(null);
+  const [catsOpen, setCatsOpen] = useState(false);
+  // Catégories créées sans produit encore : gardées sur cet appareil jusqu'à leur premier produit.
+  const [extraCats, setExtraCats] = useState<string[]>([]);
+  const catsKey = currentStore ? `wf-categories-${currentStore.id}` : "";
+  useEffect(() => {
+    if (!catsKey) return;
+    const t = setTimeout(() => {
+      try {
+        setExtraCats(JSON.parse(localStorage.getItem(catsKey) ?? "[]"));
+      } catch {
+        setExtraCats([]);
+      }
+    }, 0);
+    return () => clearTimeout(t);
+  }, [catsKey]);
+  const saveExtraCats = (list: string[]) => {
+    setExtraCats(list);
+    if (catsKey) localStorage.setItem(catsKey, JSON.stringify(list));
+  };
 
   const load = useCallback(async () => {
     if (!currentStore) return;
@@ -58,10 +78,47 @@ export default function InventoryPage() {
     load();
   }, [load]);
 
-  const categories = useMemo(
+  const usedCategories = useMemo(
     () => Array.from(new Set(products.map((p) => p.category).filter(Boolean))) as string[],
     [products],
   );
+  const categories = useMemo(
+    () => Array.from(new Set([...usedCategories, ...extraCats])).sort((a, b) => a.localeCompare(b, "fr")),
+    [usedCategories, extraCats],
+  );
+  const categoryCounts = useMemo(() => {
+    const m: Record<string, number> = {};
+    for (const p of products) if (p.category) m[p.category] = (m[p.category] ?? 0) + 1;
+    return m;
+  }, [products]);
+
+  /** Renommer une catégorie : tous les produits de la boutique suivent. */
+  const renameCategory = async (from: string, to: string) => {
+    if (!currentStore) return;
+    if (extraCats.includes(from)) saveExtraCats(extraCats.map((c) => (c === from ? to : c)));
+    if (!usedCategories.includes(from)) return toast(`Catégorie renommée en « ${to} »`);
+    const { error: err } = await supabase.from("products").update({ category: to }).eq("store_id", currentStore.id).eq("category", from);
+    if (err) return toast(friendlyError(err.message), "error");
+    if (category === from) setCategory(to);
+    toast(`Catégorie « ${from} » renommée en « ${to} »`);
+    load();
+  };
+  /** Retirer une catégorie : les produits restent, sans catégorie. */
+  const createCategory = (name: string) => {
+    if (categories.some((c) => c.localeCompare(name, "fr", { sensitivity: "base" }) === 0)) return toast(`La catégorie « ${name} » existe déjà`, "error");
+    saveExtraCats([...extraCats, name]);
+    toast(`Catégorie « ${name} » créée`);
+  };
+  const removeCategory = async (name: string) => {
+    if (!currentStore) return;
+    if (extraCats.includes(name)) saveExtraCats(extraCats.filter((c) => c !== name));
+    if (!usedCategories.includes(name)) return toast(`Catégorie « ${name} » supprimée`);
+    const { error: err } = await supabase.from("products").update({ category: null }).eq("store_id", currentStore.id).eq("category", name);
+    if (err) return toast(friendlyError(err.message), "error");
+    if (category === name) setCategory("");
+    toast(`Catégorie « ${name} » retirée : ses produits sont conservés`);
+    load();
+  };
   const isLow = (p: Product) => p.track_stock && p.stock <= p.min_stock;
   const filtered = products.filter(
     (p) =>
@@ -250,9 +307,18 @@ export default function InventoryPage() {
             <ScanLine className="h-5 w-5" />
           </button>
         </div>
-        {categories.length > 0 && (
+        {(categories.length > 0 || (canWrite && products.length > 0)) && (
           <div className="flex gap-2 overflow-x-auto hide-scrollbar">
-            <Chip active={!category} onClick={() => setCategory("")}>Tout</Chip>
+            {canWrite && (
+              <button
+                onClick={() => setCatsOpen(true)}
+                className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-dashed border-sky-400 px-3.5 text-sm font-semibold text-sky-700 hover:bg-sky-50"
+                aria-label="Gérer les catégories"
+              >
+                <Tags className="h-4 w-4" /> Catégories
+              </button>
+            )}
+            {categories.length > 0 && <Chip active={!category} onClick={() => setCategory("")}>Tout</Chip>}
             {categories.map((c) => (
               <Chip key={c} active={category === c} onClick={() => setCategory(c)}>{c}</Chip>
             ))}
@@ -318,6 +384,24 @@ export default function InventoryPage() {
         </ul>
       )}
 
+      <Modal isOpen={catsOpen} onClose={() => setCatsOpen(false)} title="Catégories de produits">
+        <div className="space-y-3">
+          <p className="text-sm text-gray-500">
+            Créez vos catégories, renommez-les ou retirez-les : les produits sont toujours conservés.
+          </p>
+          <CategoryManager categories={categories} counts={categoryCounts} onCreate={createCategory} onRename={renameCategory} onRemove={removeCategory} />
+          <Button
+            onClick={() => {
+              setCatsOpen(false);
+              openCreate();
+            }}
+            className="h-11 w-full rounded-xl bg-sky-600 hover:bg-sky-700"
+          >
+            <Plus className="mr-1 h-4 w-4" /> Ajouter un produit
+          </Button>
+        </div>
+      </Modal>
+
       <Modal isOpen={formOpen} onClose={() => setFormOpen(false)} title={editing ? "Modifier le produit" : "Nouveau produit"}>
         <form onSubmit={save} className="space-y-4">
           {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
@@ -380,11 +464,10 @@ export default function InventoryPage() {
               </Field>
             </div>
           )}
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Catégorie" id="cat" hint="Facultatif">
-              <Input id="cat" list="categories" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="Alimentation" />
-              <datalist id="categories">{categories.map((c) => <option key={c} value={c} />)}</datalist>
-            </Field>
+          <Field label="Catégorie" id="cat" hint="Facultatif">
+            <CategoryPicker value={form.category} onChange={(v) => setForm((f) => ({ ...f, category: v }))} categories={categories} />
+          </Field>
+          <div>
             <Field label="Code / référence" id="sku" hint="Facultatif">
               <div className="flex gap-1.5">
                 <Input id="sku" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} className="min-w-0" placeholder="Code-barres" />

@@ -303,6 +303,27 @@ create table if not exists public.sales (
   created_at      timestamptz not null default now()
 );
 
+-- Sessions de caisse : ouverture (fond de caisse) puis fermeture validée et comptée.
+create table if not exists public.cash_sessions (
+  id               uuid primary key default gen_random_uuid(),
+  organization_id  uuid not null references public.organizations(id) on delete cascade,
+  store_id         uuid not null references public.stores(id) on delete cascade,
+  status           text not null default 'ouverte' check (status in ('ouverte','fermée')),
+  opened_by        uuid references auth.users(id) on delete set null,
+  opened_at        timestamptz not null default now(),
+  opening_float    integer not null default 0 check (opening_float >= 0),
+  closed_by        uuid references auth.users(id) on delete set null,
+  closed_at        timestamptz,
+  counted_cash     integer check (counted_cash is null or counted_cash >= 0),
+  expected_cash    integer,
+  totals           jsonb,
+  note             text check (note is null or char_length(note) <= 500)
+);
+create unique index if not exists cash_sessions_one_open_idx on public.cash_sessions(store_id) where status = 'ouverte';
+create index if not exists cash_sessions_store_idx on public.cash_sessions(store_id, opened_at desc);
+alter table public.sales add column if not exists session_id uuid references public.cash_sessions(id) on delete set null;
+create index if not exists sales_session_idx on public.sales(session_id);
+
 create table if not exists public.sale_items (
   id          uuid primary key default gen_random_uuid(),
   sale_id     uuid not null references public.sales(id) on delete cascade,
@@ -883,6 +904,7 @@ declare
   v_prod products%rowtype;
   v_qty integer;
   v_total numeric := 0;
+  v_session uuid;
 begin
   select organization_id into v_org from stores where id = p_store_id;
   if v_org is null or v_org is distinct from public.current_org_id() then
@@ -895,8 +917,20 @@ begin
     raise exception 'Le panier est vide.';
   end if;
 
-  insert into sales (organization_id, store_id, reference, total, payment_method, cashier_id)
-  values (v_org, p_store_id, 'T' || to_char(clock_timestamp(), 'YYMMDD-HH24MISS-MS'), 0, p_payment_method, auth.uid())
+  -- Session de caisse : celle qui est ouverte, sinon une nouvelle (fond de caisse 0).
+  select id into v_session from cash_sessions where store_id = p_store_id and status = 'ouverte';
+  if v_session is null then
+    insert into cash_sessions (organization_id, store_id, opened_by)
+    values (v_org, p_store_id, auth.uid())
+    on conflict (store_id) where status = 'ouverte' do nothing
+    returning id into v_session;
+    if v_session is null then
+      select id into v_session from cash_sessions where store_id = p_store_id and status = 'ouverte';
+    end if;
+  end if;
+
+  insert into sales (organization_id, store_id, reference, total, payment_method, cashier_id, session_id)
+  values (v_org, p_store_id, 'T' || to_char(clock_timestamp(), 'YYMMDD-HH24MISS-MS'), 0, p_payment_method, auth.uid(), v_session)
   returning * into v_sale;
 
   for v_item in select * from jsonb_array_elements(p_items) loop
@@ -936,6 +970,9 @@ begin
     raise exception 'Action non autorisée.';
   end if;
   if v_sale.status = 'annulée' then return; end if;
+  if exists (select 1 from cash_sessions where id = v_sale.session_id and status = 'fermée') then
+    raise exception 'Cette vente appartient à une caisse déjà fermée : elle ne peut plus être annulée.';
+  end if;
 
   update products p set stock = p.stock + si.quantity
     from sale_items si
@@ -990,7 +1027,7 @@ returns table (
   billing_cycle text, plan_expires_at timestamptz, is_trial boolean, status text,
   stores_count bigint, users_count bigint, products_count bigint,
   sales_30d numeric, invoices_count bigint, paid_total bigint, last_paid_at timestamptz,
-  created_at timestamptz
+  created_at timestamptz, last_activity_at timestamptz
 ) language plpgsql stable security definer set search_path = public as $$
 begin
   if not public.is_super_admin() then raise exception 'Accès réservé au super administrateur.'; end if;
@@ -1005,7 +1042,9 @@ begin
          (select count(*) from invoices i where i.organization_id = o.id),
          (select coalesce(sum(pa.amount), 0)::bigint from payments pa where pa.organization_id = o.id and pa.status = 'payé'),
          (select max(pa.paid_at) from payments pa where pa.organization_id = o.id and pa.status = 'payé'),
-         o.created_at
+         o.created_at,
+         greatest((select max(sa.created_at) from sales sa where sa.organization_id = o.id),
+                  (select max(i.created_at) from invoices i where i.organization_id = o.id))
   from organizations o left join profiles p on p.id = o.owner_id
   order by o.created_at desc;
 end $$;
@@ -1073,7 +1112,7 @@ create table if not exists public.payments (
   months           integer not null check (months between 1 and 36),
   amount           integer not null check (amount >= 0),
   currency         text not null default 'XOF',
-  provider         text not null check (provider in ('wave','orange_money','manuel')),
+  provider         text not null check (provider in ('wave','orange_money','manuel','fedapay')),
   status           text not null default 'en_attente' check (status in ('en_attente','payé','échoué','expiré')),
   provider_ref     text,          -- session du prestataire (Wave : cos-…)
   provider_txn     text,          -- transaction du prestataire (Wave : T_…)
@@ -1085,6 +1124,12 @@ create table if not exists public.payments (
   period_end       timestamptz
 );
 create index if not exists payments_org_idx on public.payments(organization_id, created_at desc);
+-- FedaPay (Mobile Money de plusieurs pays et cartes) s'ajoute aux moyens de paiement.
+do $$ begin
+  alter table public.payments drop constraint if exists payments_provider_check;
+  alter table public.payments add constraint payments_provider_check
+    check (provider in ('wave','orange_money','manuel','fedapay'));
+end $$;
 create unique index if not exists payments_provider_ref_idx on public.payments(provider, provider_ref) where provider_ref is not null;
 
 alter table public.payments enable row level security;
@@ -1158,7 +1203,7 @@ begin
   if not public.can_admin(v_org) then
     raise exception 'Seul le propriétaire ou un administrateur peut payer l''abonnement.';
   end if;
-  if p_provider not in ('wave','orange_money') then raise exception 'Moyen de paiement invalide.'; end if;
+  if p_provider not in ('wave','orange_money','fedapay') then raise exception 'Moyen de paiement invalide.'; end if;
   if p_cycle not in ('mensuel','annuel') then raise exception 'Période invalide.'; end if;
 
   v_amount := public.plan_price(p_plan, p_cycle);
@@ -1344,6 +1389,18 @@ create table if not exists public.support_tickets (
   seen_at            timestamptz,
   admin_notified_at  timestamptz
 );
+-- Conversation : messages échangés entre le client et l'équipe WiFacture.
+alter table public.support_tickets add column if not exists last_client_message_at timestamptz;
+create table if not exists public.support_messages (
+  id           uuid primary key default gen_random_uuid(),
+  ticket_id    uuid not null references public.support_tickets(id) on delete cascade,
+  author_id    uuid references auth.users(id) on delete set null,
+  from_admin   boolean not null default false,
+  body         text not null check (char_length(body) between 1 and 4000),
+  attachments  text[] not null default '{}',
+  created_at   timestamptz not null default now()
+);
+create index if not exists support_messages_ticket_idx on public.support_messages(ticket_id, created_at);
 -- Captures d'écran jointes (chemins dans le stockage privé « support »).
 alter table public.support_tickets add column if not exists attachments text[] not null default '{}';
 create index if not exists support_tickets_user_idx on public.support_tickets(user_id, created_at desc);
@@ -1412,16 +1469,23 @@ create or replace function public.admin_list_tickets()
 returns table (
   id uuid, number bigint, organization_id uuid, organization_name text, email text, full_name text,
   category text, subject text, message text, page text, status text, admin_reply text,
-  created_at timestamptz, replied_at timestamptz, resolved_at timestamptz, attachments text[]
+  created_at timestamptz, replied_at timestamptz, resolved_at timestamptz, attachments text[],
+  messages_count bigint, last_client_message_at timestamptz, phone text
 ) language plpgsql stable security definer set search_path = public as $$
 begin
   if not public.is_super_admin() then raise exception 'Accès réservé au super administrateur.'; end if;
   return query
   select t.id, t.number, t.organization_id, o.name, t.email, t.full_name,
          t.category, t.subject, t.message, t.page, t.status, t.admin_reply,
-         t.created_at, t.replied_at, t.resolved_at, t.attachments
-  from support_tickets t left join organizations o on o.id = t.organization_id
-  order by case t.status when 'ouvert' then 0 when 'en_cours' then 1 else 2 end, t.created_at desc
+         t.created_at, t.replied_at, t.resolved_at, t.attachments,
+         (select count(*) from support_messages sm where sm.ticket_id = t.id),
+         t.last_client_message_at,
+         coalesce(pr.phone, o.phone)
+  from support_tickets t
+  left join organizations o on o.id = t.organization_id
+  left join profiles pr on pr.id = t.user_id
+  order by case t.status when 'ouvert' then 0 when 'en_cours' then 1 else 2 end,
+           greatest(t.created_at, coalesce(t.last_client_message_at, t.created_at)) desc
   limit 500;
 end $$;
 
@@ -1445,6 +1509,10 @@ begin
   where id = p_id
   returning * into v_t;
   if not found then raise exception 'Demande introuvable.'; end if;
+  if v_reply is not null and not exists (
+    select 1 from support_messages where ticket_id = p_id and from_admin and body = v_reply) then
+    insert into support_messages (ticket_id, author_id, from_admin, body) values (p_id, auth.uid(), true, v_reply);
+  end if;
   return to_jsonb(v_t);
 end $$;
 
@@ -1596,5 +1664,271 @@ revoke execute on function public.admin_campaign_claim(uuid, text, text) from pu
 revoke execute on function public.admin_campaign_last() from public, anon;
 grant execute on function public.admin_campaign_claim(uuid, text, text) to authenticated;
 grant execute on function public.admin_campaign_last() to authenticated;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 17. SESSIONS DE CAISSE
+--     Le caissier ouvre la caisse (fond de caisse), encaisse, puis valide la
+--     fermeture en comptant les espèces : la session est enregistrée, la suivante
+--     repart de zéro. Écriture uniquement par les fonctions ci-dessous.
+-- ─────────────────────────────────────────────────────────────────────────────
+alter table public.cash_sessions enable row level security;
+drop policy if exists cash_sessions_select on public.cash_sessions;
+create policy cash_sessions_select on public.cash_sessions for select to authenticated
+  using (organization_id = (select public.current_org_id()));
+revoke insert, update, delete on public.cash_sessions from anon, authenticated;
+grant select on public.cash_sessions to authenticated;
+
+-- Totaux d'une session : par moyen de paiement, ventes annulées, articles vendus.
+create or replace function public.cash_session_totals(p_session uuid)
+returns jsonb language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'sales_count', count(*) filter (where s.status = 'validée'),
+    'total', coalesce(sum(s.total) filter (where s.status = 'validée'), 0),
+    'cancelled_count', count(*) filter (where s.status = 'annulée'),
+    'cancelled_total', coalesce(sum(s.total) filter (where s.status = 'annulée'), 0),
+    'by_method', coalesce((
+      select jsonb_object_agg(m.payment_method, jsonb_build_object('count', m.n, 'amount', m.amount))
+      from (select payment_method, count(*) n, sum(total) amount from sales
+             where session_id = p_session and status = 'validée' group by payment_method) m), '{}'::jsonb),
+    'items_count', coalesce((select sum(si.quantity) from sale_items si join sales s2 on s2.id = si.sale_id
+                              where s2.session_id = p_session and s2.status = 'validée'), 0))
+  from sales s where s.session_id = p_session
+$$;
+revoke execute on function public.cash_session_totals(uuid) from public, anon, authenticated;
+
+-- Session ouverte d'une boutique, avec ses totaux en direct (null si la caisse est fermée).
+create or replace function public.pos_current_session(p_store uuid)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare v cash_sessions%rowtype;
+begin
+  if not exists (select 1 from stores where id = p_store and organization_id = public.current_org_id()) then
+    raise exception 'Boutique introuvable.';
+  end if;
+  select * into v from cash_sessions where store_id = p_store and status = 'ouverte';
+  if not found then return null; end if;
+  return to_jsonb(v) || jsonb_build_object(
+    'totals', public.cash_session_totals(v.id),
+    'opened_by_name', (select coalesce(nullif(full_name, ''), email) from profiles where id = v.opened_by));
+end $$;
+
+-- Ouvrir la caisse avec un fond de caisse.
+create or replace function public.pos_open_session(p_store uuid, p_float integer default 0)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_org uuid;
+  v cash_sessions%rowtype;
+begin
+  select organization_id into v_org from stores where id = p_store;
+  if v_org is null or v_org is distinct from public.current_org_id() then raise exception 'Boutique introuvable.'; end if;
+  if not public.can_write(v_org) then raise exception 'Vous n''avez pas le droit d''ouvrir la caisse.'; end if;
+  if coalesce(p_float, 0) < 0 then raise exception 'Le fond de caisse ne peut pas être négatif.'; end if;
+  select * into v from cash_sessions where store_id = p_store and status = 'ouverte';
+  if found then raise exception 'La caisse de cette boutique est déjà ouverte.'; end if;
+  insert into cash_sessions (organization_id, store_id, opened_by, opening_float)
+  values (v_org, p_store, auth.uid(), coalesce(p_float, 0))
+  returning * into v;
+  return to_jsonb(v);
+end $$;
+
+-- Valider la fermeture : totaux figés, espèces comptées et écart enregistrés.
+create or replace function public.pos_close_session(p_session uuid, p_counted integer default null, p_note text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v cash_sessions%rowtype;
+  v_totals jsonb;
+  v_cash integer;
+begin
+  select * into v from cash_sessions where id = p_session for update;
+  if not found or v.organization_id is distinct from public.current_org_id() then raise exception 'Session introuvable.'; end if;
+  if not public.can_write(v.organization_id) then raise exception 'Vous n''avez pas le droit de fermer la caisse.'; end if;
+  if v.status = 'fermée' then raise exception 'Cette caisse est déjà fermée.'; end if;
+  if p_counted is not null and p_counted < 0 then raise exception 'Montant compté invalide.'; end if;
+  if char_length(coalesce(p_note, '')) > 500 then raise exception 'Note trop longue (500 caractères maximum).'; end if;
+
+  v_totals := public.cash_session_totals(v.id);
+  v_cash := coalesce((v_totals->'by_method'->'Espèces'->>'amount')::numeric, 0)::integer;
+  update cash_sessions set
+    status = 'fermée', closed_at = now(), closed_by = auth.uid(),
+    counted_cash = p_counted, expected_cash = v.opening_float + v_cash,
+    totals = v_totals, note = nullif(trim(coalesce(p_note, '')), '')
+  where id = v.id
+  returning * into v;
+  return to_jsonb(v) || jsonb_build_object(
+    'opened_by_name', (select coalesce(nullif(full_name, ''), email) from profiles where id = v.opened_by),
+    'closed_by_name', (select coalesce(nullif(full_name, ''), email) from profiles where id = v.closed_by));
+end $$;
+
+-- Historique des fermetures d'une boutique.
+create or replace function public.pos_session_history(p_store uuid, p_limit integer default 30)
+returns setof jsonb language sql stable security definer set search_path = public as $$
+  select to_jsonb(c) || jsonb_build_object(
+           'opened_by_name', (select coalesce(nullif(full_name, ''), email) from profiles where id = c.opened_by),
+           'closed_by_name', (select coalesce(nullif(full_name, ''), email) from profiles where id = c.closed_by))
+  from cash_sessions c
+  where c.store_id = p_store and c.status = 'fermée' and c.organization_id = public.current_org_id()
+  order by c.closed_at desc
+  limit least(greatest(coalesce(p_limit, 30), 1), 200)
+$$;
+
+revoke execute on function public.pos_current_session(uuid) from public, anon;
+revoke execute on function public.pos_open_session(uuid, integer) from public, anon;
+revoke execute on function public.pos_close_session(uuid, integer, text) from public, anon;
+revoke execute on function public.pos_session_history(uuid, integer) from public, anon;
+grant execute on function public.pos_current_session(uuid) to authenticated;
+grant execute on function public.pos_open_session(uuid, integer) to authenticated;
+grant execute on function public.pos_close_session(uuid, integer, text) to authenticated;
+grant execute on function public.pos_session_history(uuid, integer) to authenticated;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 18. SUPPORT : CONVERSATION ET ANNONCES DE MISES À JOUR
+--   * Chaque demande devient une conversation entre le client et l'équipe.
+--     Un message du client rouvre la demande (« ouvert ») ; une réponse de
+--     l'équipe la passe « en cours » et allume la pastille du client.
+--   * Annonces : le super administrateur publie une nouveauté, tous les
+--     utilisateurs la voient dans la cloche de notifications.
+-- ─────────────────────────────────────────────────────────────────────────────
+alter table public.support_messages enable row level security;
+drop policy if exists support_messages_select on public.support_messages;
+create policy support_messages_select on public.support_messages for select to authenticated
+  using (exists (select 1 from public.support_tickets t
+                 where t.id = ticket_id and (t.user_id = auth.uid() or public.is_super_admin())));
+revoke insert, update, delete on public.support_messages from anon, authenticated;
+grant select on public.support_messages to authenticated;
+
+-- Les anciennes réponses (une seule par demande) deviennent le premier message.
+insert into public.support_messages (ticket_id, from_admin, body, created_at)
+select t.id, true, t.admin_reply, coalesce(t.replied_at, t.updated_at)
+from public.support_tickets t
+where t.admin_reply is not null
+  and not exists (select 1 from public.support_messages m where m.ticket_id = t.id);
+
+create or replace function public.support_send_message(p_ticket uuid, p_body text, p_attachments text[] default '{}')
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_t support_tickets%rowtype;
+  v_body text := trim(coalesce(p_body, ''));
+  v_files text[] := coalesce(p_attachments, '{}');
+  v_admin boolean;
+  v_m support_messages%rowtype;
+begin
+  if auth.uid() is null then raise exception 'Non connecté.'; end if;
+  select * into v_t from support_tickets where id = p_ticket for update;
+  if not found or (v_t.user_id is distinct from auth.uid() and not public.is_super_admin()) then
+    raise exception 'Demande introuvable.';
+  end if;
+  if char_length(v_body) < 1 then raise exception 'Écrivez votre message.'; end if;
+  if char_length(v_body) > 4000 then raise exception 'Message trop long (4000 caractères maximum).'; end if;
+  if cardinality(v_files) > 3 then raise exception 'Trois captures d''écran au maximum.'; end if;
+  if exists (select 1 from unnest(v_files) f where f not like auth.uid()::text || '/%' or f like '%..%') then
+    raise exception 'Capture d''écran invalide.';
+  end if;
+  -- L'équipe répond quand le super administrateur écrit sur la demande d'un autre.
+  v_admin := public.is_super_admin() and v_t.user_id is distinct from auth.uid();
+  if not v_admin and (select count(*) from support_messages
+                       where author_id = auth.uid() and created_at > now() - interval '1 hour') >= 30 then
+    raise exception 'Vous avez envoyé beaucoup de messages : réessayez dans une heure.';
+  end if;
+
+  insert into support_messages (ticket_id, author_id, from_admin, body, attachments)
+  values (p_ticket, auth.uid(), v_admin, v_body, v_files)
+  returning * into v_m;
+
+  if v_admin then
+    update support_tickets set admin_reply = v_body, replied_at = now(), updated_at = now(),
+           status = case when status = 'ouvert' then 'en_cours' else status end
+     where id = p_ticket;
+  else
+    update support_tickets set last_client_message_at = now(), updated_at = now(),
+           status = 'ouvert', resolved_at = null
+     where id = p_ticket;
+  end if;
+  return to_jsonb(v_m);
+end $$;
+
+-- Nombre de demandes à traiter (pastille du menu Administration).
+create or replace function public.admin_support_pending()
+returns integer language sql stable security definer set search_path = public as $$
+  select case when public.is_super_admin()
+              then (select count(*)::integer from support_tickets where status = 'ouvert')
+              else 0 end
+$$;
+
+revoke execute on function public.support_send_message(uuid, text, text[]) from public, anon;
+revoke execute on function public.admin_support_pending() from public, anon;
+grant execute on function public.support_send_message(uuid, text, text[]) to authenticated;
+grant execute on function public.admin_support_pending() to authenticated;
+
+-- Annonces (nouveautés, mises à jour, maintenance).
+create table if not exists public.announcements (
+  id          uuid primary key default gen_random_uuid(),
+  title       text not null check (char_length(title) between 3 and 120),
+  body        text not null check (char_length(body) between 1 and 2000),
+  link        text check (link is null or link ~ '^(https://|/)'),
+  created_by  uuid references auth.users(id) on delete set null,
+  created_at  timestamptz not null default now(),
+  emailed_at  timestamptz
+);
+create table if not exists public.announcement_reads (
+  user_id          uuid not null references auth.users(id) on delete cascade,
+  announcement_id  uuid not null references public.announcements(id) on delete cascade,
+  read_at          timestamptz not null default now(),
+  primary key (user_id, announcement_id)
+);
+alter table public.announcements enable row level security;
+alter table public.announcement_reads enable row level security;
+drop policy if exists announcements_read on public.announcements;
+create policy announcements_read on public.announcements for select to authenticated using (true);
+revoke insert, update, delete on public.announcements, public.announcement_reads from anon, authenticated;
+grant select on public.announcements to authenticated;
+grant select, update on public.announcements to service_role;
+
+create or replace function public.my_announcements()
+returns table (id uuid, title text, body text, link text, created_at timestamptz, is_read boolean)
+language sql stable security definer set search_path = public as $$
+  select a.id, a.title, a.body, a.link, a.created_at,
+         exists (select 1 from announcement_reads r where r.announcement_id = a.id and r.user_id = auth.uid())
+  from announcements a
+  where auth.uid() is not null
+  order by a.created_at desc
+  limit 30
+$$;
+
+create or replace function public.mark_announcements_read()
+returns void language sql security definer set search_path = public as $$
+  insert into announcement_reads (user_id, announcement_id)
+  select auth.uid(), a.id from announcements a where auth.uid() is not null
+  on conflict do nothing
+$$;
+
+create or replace function public.admin_publish_announcement(p_title text, p_body text, p_link text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v announcements%rowtype;
+begin
+  if not public.is_super_admin() then raise exception 'Accès réservé au super administrateur.'; end if;
+  if char_length(trim(coalesce(p_title, ''))) < 3 then raise exception 'Le titre est trop court.'; end if;
+  if char_length(trim(coalesce(p_body, ''))) < 1 then raise exception 'Écrivez le message de l''annonce.'; end if;
+  insert into announcements (title, body, link, created_by)
+  values (trim(p_title), trim(p_body), nullif(trim(coalesce(p_link, '')), ''), auth.uid())
+  returning * into v;
+  -- L'auteur ne reçoit pas sa propre notification.
+  insert into announcement_reads (user_id, announcement_id) values (auth.uid(), v.id) on conflict do nothing;
+  return to_jsonb(v);
+end $$;
+
+create or replace function public.admin_delete_announcement(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_super_admin() then raise exception 'Accès réservé au super administrateur.'; end if;
+  delete from announcements where id = p_id;
+end $$;
+
+revoke execute on function public.my_announcements() from public, anon;
+revoke execute on function public.mark_announcements_read() from public, anon;
+revoke execute on function public.admin_publish_announcement(text, text, text) from public, anon;
+revoke execute on function public.admin_delete_announcement(uuid) from public, anon;
+grant execute on function public.my_announcements() to authenticated;
+grant execute on function public.mark_announcements_read() to authenticated;
+grant execute on function public.admin_publish_announcement(text, text, text) to authenticated;
+grant execute on function public.admin_delete_announcement(uuid) to authenticated;
 
 select 'WiFacture multi-entreprises OK' as resultat;

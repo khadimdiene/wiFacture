@@ -7,7 +7,7 @@ import { useOrg, friendlyError } from "@/lib/org-context";
 import { whatsappLink } from "@/lib/plans";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
-import { Attachments } from "@/components/support/Attachments";
+import { TicketThread } from "@/components/support/TicketThread";
 import { compressImage } from "@/lib/images";
 
 const MAX_SHOTS = 3;
@@ -172,22 +172,12 @@ export default function SupportPage() {
                   <ChevronDown className={`h-4 w-4 shrink-0 text-gray-400 transition-transform ${expanded ? "rotate-180" : ""}`} />
                 </button>
                 {expanded && (
-                  <div className="space-y-3 border-t border-gray-100 px-4 py-4">
-                    <div>
-                      <p className="text-xs font-semibold text-gray-500">Votre message</p>
-                      <p className="mt-1 whitespace-pre-wrap text-sm text-ink">{t.message}</p>
-                      <div className="mt-2"><Attachments paths={t.attachments} /></div>
-                    </div>
-                    {t.admin_reply ? (
-                      <div className="rounded-xl bg-sky-50 p-3.5">
-                        <p className="text-xs font-semibold text-sky-800">
-                          Réponse de l&apos;équipe{t.replied_at ? ` · ${fmt(t.replied_at)}` : ""}
-                        </p>
-                        <p className="mt-1 whitespace-pre-wrap text-sm text-ink">{t.admin_reply}</p>
-                      </div>
-                    ) : (
-                      <p className="text-sm text-gray-500">Bien reçu. Nous vous répondons ici et par email.</p>
-                    )}
+                  <div className="border-t border-gray-100 px-4 py-4">
+                    <TicketThread
+                      ticket={t}
+                      viewer="client"
+                      onSent={() => setTickets((list) => list.map((x) => (x.id === t.id ? { ...x, status: "ouvert", resolved_at: null } : x)))}
+                    />
                   </div>
                 )}
               </li>

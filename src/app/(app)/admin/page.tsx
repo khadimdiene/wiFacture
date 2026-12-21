@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Search, Building2, Wallet, BadgeCheck, CalendarClock, MessageCircle, ChevronDown, Megaphone } from "lucide-react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Search, Building2, Wallet, BadgeCheck, CalendarClock, MessageCircle, ChevronDown, Megaphone, Inbox } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { friendlyError } from "@/lib/org-context";
 import { PLANS, planByCode, formatFcfa } from "@/lib/plans";
@@ -9,6 +10,8 @@ import { formatCurrency } from "@/lib/utils";
 import { Modal } from "@/components/ui/Modal";
 import { SupportInbox, type AdminTicket } from "@/components/admin/SupportInbox";
 import { RevenueDashboard } from "@/components/admin/RevenueDashboard";
+import { CrmBoard } from "@/components/admin/CrmBoard";
+import { Announcements } from "@/components/admin/Announcements";
 import { useToast } from "@/components/ui/Toast";
 
 interface OrgRow {
@@ -31,6 +34,7 @@ interface OrgRow {
   paid_total: number;
   last_paid_at: string | null;
   created_at: string;
+  last_activity_at?: string | null;
 }
 
 interface PaymentRow {
@@ -52,7 +56,18 @@ type Filter = "all" | "trial" | "paid" | "expiring" | "expired" | "free" | "susp
 
 const DAY = 86_400_000;
 const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://wi-facture.vercel.app";
-const METHOD_LABEL: Record<string, string> = { manuel: "Espèces / virement", wave: "Wave", orange_money: "Orange Money" };
+const METHOD_LABEL: Record<string, string> = { manuel: "Espèces / virement", wave: "Wave", orange_money: "Orange Money", fedapay: "FedaPay (Mobile Money / carte)" };
+type View = "orgs" | "crm" | "support" | "money" | "payments" | "news";
+const VIEWS: View[] = ["orgs", "crm", "support", "money", "payments", "news"];
+
+/** Suit le paramètre ?vue= (pastille du menu, lien des notifications) même quand la page est déjà ouverte. */
+function ViewFromUrl({ onView }: { onView: (v: View) => void }) {
+  const vue = useSearchParams().get("vue");
+  useEffect(() => {
+    if (vue && (VIEWS as string[]).includes(vue)) onView(vue as View);
+  }, [vue, onView]);
+  return null;
+}
 const fmtDate = (d: string) => new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
 
 function waNumber(phone: string | null) {
@@ -67,9 +82,7 @@ export default function AdminPage() {
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [view, setView] = useState<"orgs" | "money" | "payments" | "support">(() =>
-    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("vue") === "support" ? "support" : "orgs",
-  );
+  const [view, setView] = useState<View>("orgs");
   const toast = useToast();
   const [lastCampaign, setLastCampaign] = useState<Record<string, string>>({});
   const [campaignBusy, setCampaignBusy] = useState(false);
@@ -167,11 +180,54 @@ export default function AdminPage() {
     setCampaignBusy(false);
   };
 
+  const openTickets = tickets.filter((t) => t.status === "ouvert").length;
+  const totals = {
+    orgs: rows.length,
+    trial: rows.filter((r) => match(r, "trial")).length,
+    paid: rows.filter(isPaid).length,
+    free: rows.filter((r) => match(r, "free")).length,
+    stores: rows.reduce((n, r) => n + Number(r.stores_count || 0), 0),
+    users: rows.reduce((n, r) => n + Number(r.users_count || 0), 0),
+  };
+
   if (loading) return <p className="py-16 text-center text-sm text-gray-500">Chargement…</p>;
   if (error) return <p className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>;
 
   return (
     <div className="space-y-5">
+      <Suspense fallback={null}>
+        <ViewFromUrl onView={setView} />
+      </Suspense>
+
+      {openTickets > 0 && view !== "support" && (
+        <button onClick={() => setView("support")} className="flex w-full items-center gap-3 rounded-2xl border border-wax bg-wax-light p-4 text-left">
+          <Inbox className="h-6 w-6 shrink-0 text-amber-800" />
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold text-amber-950">{openTickets} demande(s) de clients à traiter</span>
+            <span className="block text-xs text-amber-900">Répondez dans la conversation : le client reçoit une notification et un email.</span>
+          </span>
+          <span className="shrink-0 rounded-xl bg-ink px-3 py-2 text-sm font-semibold text-white">Ouvrir</span>
+        </button>
+      )}
+
+      <dl className="grid grid-cols-3 gap-2 rounded-2xl border border-gray-200 bg-white p-3 text-center sm:grid-cols-6">
+        {(
+          [
+            ["Entreprises", totals.orgs],
+            ["En essai", totals.trial],
+            ["Abonnées", totals.paid],
+            ["Gratuites", totals.free],
+            ["Boutiques", totals.stores],
+            ["Utilisateurs", totals.users],
+          ] as const
+        ).map(([label, value]) => (
+          <div key={label} className="rounded-xl px-1 py-1.5">
+            <dt className="text-[11px] text-gray-500">{label}</dt>
+            <dd className="font-display text-xl font-extrabold text-ink">{value}</dd>
+          </div>
+        ))}
+      </dl>
+
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat icon={Wallet} label="Encaissé ce mois" value={formatFcfa(paidThisMonth)} strong />
         <Stat icon={BadgeCheck} label="Abonnements payants" value={String(rows.filter(isPaid).length)} />
@@ -183,9 +239,11 @@ export default function AdminPage() {
         {(
           [
             ["orgs", `Entreprises (${rows.length})`],
+            ["crm", "Relances"],
+            ["support", `Support${openTickets ? ` (${openTickets})` : ""}`],
             ["money", "Revenus"],
             ["payments", `Paiements (${payments.length})`],
-            ["support", `Support${tickets.some((t) => t.status === "ouvert") ? ` (${tickets.filter((t) => t.status === "ouvert").length})` : ""}`],
+            ["news", "Annonces"],
           ] as const
         ).map(([id, label]) => (
           <button key={id} onClick={() => setView(id)} className={`shrink-0 whitespace-nowrap rounded-full px-4 py-1.5 font-semibold ${view === id ? "bg-sky-600 text-white" : "text-gray-600"}`}>
@@ -194,7 +252,17 @@ export default function AdminPage() {
         ))}
       </div>
 
-      {view === "support" ? (
+      {view === "crm" ? (
+        <CrmBoard
+          rows={rows}
+          now={now}
+          lastCampaign={lastCampaign}
+          reminder={(r) => whatsappReminder(r, r.plan !== "gratuit" && r.effective_plan === "gratuit")}
+          onManage={(id) => setEditing(rows.find((x) => x.id === id) ?? null)}
+        />
+      ) : view === "news" ? (
+        <Announcements />
+      ) : view === "support" ? (
         <SupportInbox tickets={tickets} onChange={(t) => setTickets((list) => list.map((x) => (x.id === t.id ? t : x)))} />
       ) : view === "money" ? (
         <RevenueDashboard payments={payments} merchantSales30d={rows.reduce((s, r) => s + Number(r.sales_30d || 0), 0)} allTime={rows.reduce((s, r) => s + Number(r.paid_total || 0), 0)} now={now} />
@@ -319,14 +387,14 @@ export default function AdminPage() {
   );
 }
 
-function whatsappReminder(r: OrgRow, expired: boolean) {
+function whatsappReminder(r: Pick<OrgRow, "name" | "owner_name" | "plan" | "plan_expires_at" | "is_trial">, expired: boolean) {
   const hello = `Bonjour${r.owner_name ? ` ${r.owner_name}` : ""},`;
   const link = `${SITE}/settings?tab=billing`;
   if (r.plan_expires_at && r.plan !== "gratuit") {
     const what = r.is_trial ? `votre essai WiFacture` : `votre forfait WiFacture ${planByCode(r.plan).name}`;
-    return `${hello} ${what} pour « ${r.name} » ${expired ? "s'est terminé le" : "se termine le"} ${fmtDate(r.plan_expires_at)}. Vous pouvez le renouveler en 1 minute par Wave ici : ${link} — ou répondez à ce message pour payer par Orange Money ou en espèces.`;
+    return `${hello} ${what} pour « ${r.name} » ${expired ? "s'est terminé le" : "se termine le"} ${fmtDate(r.plan_expires_at)}. Vous pouvez vous abonner en 1 minute (Mobile Money ou carte) ici : ${link} — ou répondez à ce message pour payer par Wave, Orange Money ou en espèces.`;
   }
-  return `${hello} c'est l'équipe WiFacture. Comment se passe l'utilisation pour « ${r.name} » ? Vous êtes au forfait Gratuit (1 boutique, 1 utilisateur, 50 produits). Passez au forfait Pro pour 5 000 F/mois ou 50 000 F/an : vendeurs, produits et factures en plus. Plusieurs boutiques ? Le forfait Entreprise est illimité pour 150 000 F/an. Paiement Wave en 1 minute ici : ${link}`;
+  return `${hello} c'est l'équipe WiFacture. Comment se passe l'utilisation pour « ${r.name} » ? Vous êtes au forfait Gratuit (1 boutique, 1 utilisateur, 50 produits). Passez au forfait Pro pour 5 000 F/mois ou 50 000 F/an : vendeurs, produits et factures en plus. Plusieurs boutiques ? Le forfait Entreprise est illimité pour 150 000 F/an. Paiement en 1 minute ici : ${link}`;
 }
 
 /* ─────────────── Abonnement d'une entreprise ─────────────── */

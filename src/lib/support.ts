@@ -44,7 +44,7 @@ export function isUnread(t: Ticket) {
 }
 
 /** Prévient l'équipe (ou l'utilisateur) par email. Sans clé email configurée, ne fait rien. */
-export async function notifySupport(id: string, event: "new" | "update") {
+export async function notifySupport(id: string, event: "new" | "update" | "reply") {
   try {
     const { data } = await supabase.auth.getSession();
     const token = data.session?.access_token;
@@ -86,4 +86,39 @@ export function useSupportUnread() {
     };
   }, []);
   return count;
+}
+
+// Super administrateur : nombre de demandes à traiter (pastille du menu Administration).
+let pendingCache: { at: number; value: Promise<number> } | null = null;
+function fetchPending(force = false): Promise<number> {
+  if (!force && pendingCache && Date.now() - pendingCache.at < 60_000) return pendingCache.value;
+  const value = Promise.resolve(supabase.rpc("admin_support_pending"))
+    .then(({ data, error }) => (!error && typeof data === "number" ? data : 0))
+    .catch(() => 0);
+  pendingCache = { at: Date.now(), value };
+  return value;
+}
+
+/** À appeler après avoir traité une demande : les pastilles se mettent à jour. */
+export function refreshAdminPending() {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("admin-support:changed"));
+}
+
+export function useAdminPending(enabled: boolean) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    const run = (force = false) => fetchPending(force).then((n) => alive && setCount(n));
+    run();
+    const onChange = () => run(true);
+    const timer = setInterval(() => run(true), 120_000);
+    window.addEventListener("admin-support:changed", onChange);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      window.removeEventListener("admin-support:changed", onChange);
+    };
+  }, [enabled]);
+  return enabled ? count : 0;
 }

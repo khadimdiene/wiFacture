@@ -11,13 +11,14 @@ import { cn } from "@/lib/utils";
 import { NAV_SECTIONS, isActive, type NavItem } from "./nav";
 import { PlanBadge } from "./PlanBadge";
 import { Logo } from "@/components/ui/Logo";
-import { useSupportUnread } from "@/lib/support";
+import { useSupportUnread, useAdminPending } from "@/lib/support";
 
 export function Sidebar() {
   const pathname = usePathname();
   const { org, email, fullName, hasModule, roleAllows, isSuperAdmin } = useOrg();
   const [moreOpen, setMoreOpen] = useState(false);
   const unread = useSupportUnread();
+  const pending = useAdminPending(isSuperAdmin);
 
   return (
     <div className="flex h-full w-full flex-col border-r border-gray-200 bg-white">
@@ -70,14 +71,19 @@ export function Sidebar() {
           <div className="mt-4">
             <p className="mb-1 px-3 text-xs font-semibold text-gray-400">Plateforme</p>
             <Link
-              href="/admin"
+              href={pending > 0 ? "/admin?vue=support" : "/admin"}
               className={cn(
                 "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                 isActive(pathname, "/admin") ? "bg-sky-600 text-white" : "text-gray-700 hover:bg-gray-50",
               )}
             >
               <ShieldAlert className="h-[18px] w-[18px]" />
-              Administration
+              <span className="flex-1">Administration</span>
+              {pending > 0 && (
+                <span className="rounded-full bg-wax px-1.5 text-[11px] font-bold text-ink" aria-label={`${pending} demande(s) de support à traiter`}>
+                  {pending}
+                </span>
+              )}
             </Link>
           </div>
         )}

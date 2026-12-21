@@ -7,7 +7,7 @@ import { Building, Store as StoreIcon, CreditCard, Users, Upload, X, ImageIcon, 
 import { supabase } from "@/lib/supabase";
 import { useOrg, friendlyError } from "@/lib/org-context";
 import { PLANS, planByCode, whatsappLink, formatFcfa } from "@/lib/plans";
-import { onlinePaymentEnabled, paymentStatus, startWaveCheckout } from "@/lib/billing-client";
+import { paymentConfig, paymentStatus, startCheckout, type PaymentConfig, type PayProvider } from "@/lib/billing-client";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
@@ -377,13 +377,17 @@ const PAY_STATUS: Record<string, { label: string; cls: string }> = {
 function BillingTab() {
   const { org, plan, usage, isAdmin, refresh } = useOrg();
   const [cycle, setCycle] = useState<"mensuel" | "annuel">("annuel");
-  const [waveOn, setWaveOn] = useState<boolean | null>(null);
+  const [online, setOnline] = useState<PaymentConfig | null>(null);
+  const [provider, setProvider] = useState<PayProvider>("fedapay");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [payments, setPayments] = useState<PaymentRow[]>([]);
 
   useEffect(() => {
-    onlinePaymentEnabled().then(setWaveOn);
+    paymentConfig().then((c) => {
+      setOnline(c);
+      setProvider(c.fedapay ? "fedapay" : "wave");
+    });
   }, []);
 
   useEffect(() => {
@@ -416,15 +420,16 @@ function BillingTab() {
     return whatsappLink(`Bonjour, je souhaite payer le forfait ${p.name} (${c}${price ? `, ${formatFcfa(price)}` : ""}) pour « ${org.name} ».`);
   };
 
+  const onlineOn = Boolean(online?.wave || online?.fedapay);
   const pay = async (code: string, c: "mensuel" | "annuel") => {
     setError("");
-    if (!waveOn) {
+    if (!onlineOn) {
       window.open(whatsappRequest(code, c), "_blank", "noopener");
       return;
     }
     setBusy(`${code}-${c}`);
     try {
-      window.location.href = await startWaveCheckout(code, c);
+      window.location.href = await startCheckout(code, c, provider);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setBusy(null);
@@ -464,7 +469,7 @@ function BillingTab() {
               className="w-full rounded-xl bg-wax px-5 py-3 text-sm font-bold text-ink hover:bg-wax-dark disabled:opacity-60 sm:w-auto"
             >
               {busy === `${renewPlan}-${renewCycle}`
-                ? "Ouverture de Wave…"
+                ? "Ouverture du paiement…"
                 : `${org.is_trial ? "Garder" : expired ? "Réactiver" : "Renouveler"} ${planByCode(renewPlan).name} · ${formatFcfa(priceOf(renewPlan, renewCycle) ?? 0)}`}
             </button>
           )}
@@ -495,6 +500,26 @@ function BillingTab() {
           ))}
         </div>
       </div>
+
+      {online?.wave && online.fedapay && isAdmin && (
+        <div className="flex flex-wrap items-center gap-2 text-sm" role="radiogroup" aria-label="Moyen de paiement">
+          <span className="text-gray-500">Payer avec</span>
+          {([
+            ["fedapay", "Mobile Money ou carte"],
+            ["wave", "Wave"],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              role="radio"
+              aria-checked={provider === id}
+              onClick={() => setProvider(id)}
+              className={`rounded-full px-3.5 py-1.5 font-semibold ${provider === id ? "bg-ink text-white" : "border border-gray-200 bg-white text-ink"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="grid gap-3 md:grid-cols-3">
         {PLANS.map((p) => {
@@ -532,13 +557,13 @@ function BillingTab() {
               ) : (
                 <button
                   onClick={() => pay(p.code, payCycle)}
-                  disabled={busy !== null || waveOn === null}
+                  disabled={busy !== null || online === null}
                   className={`mt-5 rounded-xl py-3 text-center text-sm font-bold disabled:opacity-60 ${
                     featured ? "bg-wax text-ink hover:bg-wax-dark" : "bg-sky-600 text-white hover:bg-sky-700"
                   }`}
                 >
                   {busy === `${p.code}-${payCycle}`
-                    ? "Ouverture de Wave…"
+                    ? "Ouverture du paiement…"
                     : `${isCurrent ? "Prolonger" : "Choisir"} ${p.name} · ${formatFcfa(payPrice ?? 0)}`}
                 </button>
               )}
@@ -548,7 +573,12 @@ function BillingTab() {
       </div>
 
       <div className="rounded-2xl border border-gray-200 bg-white p-4 text-sm text-gray-600">
-        {waveOn ? (
+        {onlineOn && provider === "fedapay" && online?.fedapay ? (
+          <>
+            Le paiement se fait sur la page sécurisée de <b className="text-ink">FedaPay</b> : Mobile Money (MTN, Moov, Free, Airtel, Mixx selon le pays)
+            ou carte Visa / Mastercard. Votre forfait est activé dès que le paiement est confirmé ; une période renouvelée s&apos;ajoute à la fin de la période en cours.{" "}
+          </>
+        ) : onlineOn ? (
           <>
             Le paiement se fait sur la page sécurisée de <b className="text-ink">Wave</b>. Votre forfait est activé dès que Wave confirme le paiement ;
             une période renouvelée s&apos;ajoute à la fin de la période en cours.{" "}
@@ -556,8 +586,8 @@ function BillingTab() {
         ) : (
           <>Le paiement en ligne arrive bientôt. En attendant, envoyez votre demande sur WhatsApp : votre forfait est activé dès réception du paiement. </>
         )}
-        <a href={whatsappLink(`Bonjour, je souhaite payer mon abonnement WiFacture pour « ${org.name} » par Orange Money ou en espèces.`)} target="_blank" rel="noreferrer" className="font-semibold text-sky-700 underline">
-          Payer par Orange Money ou en espèces
+        <a href={whatsappLink(`Bonjour, je souhaite payer mon abonnement WiFacture pour « ${org.name} » par Wave, Orange Money ou en espèces.`)} target="_blank" rel="noreferrer" className="font-semibold text-sky-700 underline">
+          Payer par {online?.wave ? "" : "Wave, "}Orange Money ou en espèces
         </a>
       </div>
 
@@ -574,7 +604,7 @@ function BillingTab() {
                       {planByCode(pm.plan).name} · {pm.months >= 12 ? `${pm.months / 12} an${pm.months >= 24 ? "s" : ""}` : `${pm.months} mois`}
                     </p>
                     <p className="text-xs text-gray-500">
-                      {new Date(pm.paid_at ?? pm.created_at).toLocaleDateString("fr-FR")} · {pm.provider === "manuel" ? "Espèces / virement" : pm.provider === "wave" ? "Wave" : "Orange Money"}
+                      {new Date(pm.paid_at ?? pm.created_at).toLocaleDateString("fr-FR")} · {pm.provider === "manuel" ? "Espèces / virement" : pm.provider === "wave" ? "Wave" : pm.provider === "fedapay" ? "Mobile Money / carte" : "Orange Money"}
                     </p>
                   </div>
                   <div className="shrink-0 text-right">
@@ -591,7 +621,7 @@ function BillingTab() {
   );
 }
 
-/** Au retour de la page Wave : vérifie le paiement et affiche le résultat. */
+/** Au retour de la page de paiement : vérifie le paiement et affiche le résultat. */
 function PaymentReturn({ onPaid }: { onPaid: () => Promise<void> }) {
   const params = useSearchParams();
   const router = useRouter();
@@ -638,7 +668,7 @@ function PaymentReturn({ onPaid }: { onPaid: () => Promise<void> }) {
         ? {
             cls: "border-gray-200 bg-white text-ink",
             icon: <span className="h-5 w-5 shrink-0 animate-spin rounded-full border-2 border-sky-600 border-t-transparent" />,
-            text: "Vérification du paiement auprès de Wave…",
+            text: "Vérification du paiement…",
           }
         : {
             cls: "border-amber-200 bg-wax-light text-amber-900",

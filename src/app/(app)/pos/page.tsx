@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Search, ShoppingBag, Minus, Plus, Trash2, Printer, CheckCircle2, X, Banknote, Smartphone, CreditCard, RotateCcw, Check,
-  ScanLine, Settings2, ClipboardList, Share2, MessageCircle, Mail, Copy, ReceiptText,
+  ScanLine, Settings2, ClipboardList, Share2, ReceiptText, LockKeyhole, History, Unlock,
 } from "lucide-react";
 import QRCode from "qrcode";
 import { supabase } from "@/lib/supabase";
@@ -17,7 +17,11 @@ import { useToast } from "@/components/ui/Toast";
 import { BarcodeScanner, useScannerInput } from "@/components/scan/BarcodeScanner";
 import { printHtml, escapeHtml, loadPosSettings, savePosSettings, DEFAULT_POS_SETTINGS, type PosSettings } from "@/lib/print";
 import { ProductThumb } from "@/components/pos/ProductThumb";
-import { nativeShare, whatsappShareUrl, emailShareUrl } from "@/lib/share";
+import { nativeShare, whatsappShareUrl } from "@/lib/share";
+import { Sheet } from "@/components/pos/PosSheet";
+import {
+  OpenSessionSheet, CloseSessionSheet, SessionHistorySheet, type CashSession, type SessionTotals, type TopLine,
+} from "@/components/pos/CashSessionSheets";
 
 type Method = "Espèces" | "Wave" | "Orange Money" | "Carte";
 // Couleurs des moyens de paiement une fois choisis (texte lisible sur chaque fond).
@@ -90,7 +94,14 @@ export default function PosPage() {
   const [picker, setPicker] = useState<{ product: Product; qty: string } | null>(null);
   const [scanning, setScanning] = useState(false);
   const [openSale, setOpenSale] = useState<Sale | null>(null);
-  const [closingOpen, setClosingOpen] = useState(false);
+  // Session de caisse : undefined = vérification, null = caisse fermée.
+  const [session, setSession] = useState<CashSession | null | undefined>(undefined);
+  const [sessionsReady, setSessionsReady] = useState(true);
+  const [sessionError, setSessionError] = useState("");
+  const [lastClosed, setLastClosed] = useState<CashSession | null>(null);
+  const [closing, setClosing] = useState<CashSession | null>(null);
+  const [openingSheet, setOpeningSheet] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<PosSettings>(DEFAULT_POS_SETTINGS);
 
@@ -112,25 +123,60 @@ export default function PosPage() {
     setLoading(false);
   }, [currentStore]);
 
-  const loadSales = useCallback(async () => {
+  /** Ventes de la session ouverte (ou du jour si la base n'a pas encore les sessions). */
+  const loadSales = useCallback(
+    async (sessionId: string | null) => {
+      if (!currentStore) return;
+      let q = supabase
+        .from("sales")
+        .select("id, reference, total, payment_method, status, created_at, sale_items(name, quantity, unit_price, total)")
+        .eq("store_id", currentStore.id);
+      if (sessionId) q = q.eq("session_id", sessionId);
+      else {
+        const start = new Date();
+        start.setHours(0, 0, 0, 0);
+        q = q.gte("created_at", start.toISOString());
+      }
+      const { data } = await q.order("created_at", { ascending: false });
+      setSales((data ?? []) as Sale[]);
+    },
+    [currentStore],
+  );
+
+  const refreshSession = useCallback(async () => {
     if (!currentStore) return;
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-    const { data } = await supabase
-      .from("sales")
-      .select("id, reference, total, payment_method, status, created_at, sale_items(name, quantity, unit_price, total)")
-      .eq("store_id", currentStore.id)
-      .gte("created_at", start.toISOString())
-      .order("created_at", { ascending: false });
-    setSales((data ?? []) as Sale[]);
-  }, [currentStore]);
+    const { data, error: err } = await supabase.rpc("pos_current_session", { p_store: currentStore.id });
+    if (err) {
+      // Base pas encore mise à jour : la caisse fonctionne comme avant (ventes du jour).
+      if (err.code === "PGRST202" || err.code === "42883" || /function/i.test(err.message)) {
+        setSessionsReady(false);
+        setSession(null);
+        setSessionError("");
+        loadSales(null);
+      } else {
+        setSessionError(friendlyError(err.message));
+      }
+      return;
+    }
+    setSessionsReady(true);
+    setSessionError("");
+    const s = (data ?? null) as CashSession | null;
+    setSession(s);
+    if (s) loadSales(s.id);
+    else {
+      setSales([]);
+      const h = await supabase.rpc("pos_session_history", { p_store: currentStore.id, p_limit: 1 });
+      setLastClosed(((h.data ?? []) as CashSession[])[0] ?? null);
+    }
+  }, [currentStore, loadSales]);
 
   useEffect(() => {
     setCart([]);
     setLoading(true);
+    setSession(undefined);
     loadProducts();
-    loadSales();
-  }, [loadProducts, loadSales]);
+    refreshSession();
+  }, [loadProducts, refreshSession]);
 
   const categories = useMemo(
     () => (Array.from(new Set(products.map((p) => p.category).filter(Boolean))) as string[]).sort((a, b) => a.localeCompare(b, "fr")),
@@ -156,6 +202,75 @@ export default function PosPage() {
   const change = method === "Espèces" && cashGiven ? Number(cashGiven) - total : null;
   const validSales = sales.filter((s) => s.status === "validée");
   const todayTotal = validSales.reduce((s, x) => s + Number(x.total), 0);
+  const cashClosed = sessionsReady && session === null && !sessionError;
+
+  // Totaux en direct de la session (mêmes règles que la base) et meilleures ventes.
+  const liveTotals = useMemo<SessionTotals>(() => {
+    const ok = sales.filter((s) => s.status === "validée");
+    const ko = sales.filter((s) => s.status === "annulée");
+    const by: SessionTotals["by_method"] = {};
+    for (const s of ok) {
+      const cur = by[s.payment_method] ?? { count: 0, amount: 0 };
+      by[s.payment_method] = { count: cur.count + 1, amount: cur.amount + Number(s.total) };
+    }
+    return {
+      sales_count: ok.length,
+      total: ok.reduce((n, s) => n + Number(s.total), 0),
+      cancelled_count: ko.length,
+      cancelled_total: ko.reduce((n, s) => n + Number(s.total), 0),
+      by_method: by,
+      items_count: ok.reduce((n, s) => n + (s.sale_items ?? []).reduce((k, i) => k + i.quantity, 0), 0),
+    };
+  }, [sales]);
+  const topProducts = useMemo<TopLine[]>(() => {
+    const map = new Map<string, TopLine>();
+    for (const s of sales)
+      if (s.status === "validée")
+        for (const i of s.sale_items ?? []) {
+          const cur = map.get(i.name) ?? { name: i.name, qty: 0, amount: 0 };
+          map.set(i.name, { ...cur, qty: cur.qty + i.quantity, amount: cur.amount + Number(i.total) });
+        }
+    return Array.from(map.values()).sort((a, b) => b.amount - a.amount).slice(0, 5);
+  }, [sales]);
+
+  const openSession = async (float: number) => {
+    if (!currentStore) return false;
+    const { data, error: err } = await supabase.rpc("pos_open_session", { p_store: currentStore.id, p_float: float });
+    if (err) {
+      toast(`Ouverture impossible : ${friendlyError(err.message)}`, "error");
+      refreshSession();
+      return false;
+    }
+    setSession({ ...(data as CashSession), totals: null });
+    setSales([]);
+    toast(float ? `Caisse ouverte avec ${formatCurrency(float)} de fond de caisse` : "Caisse ouverte : nouvelle session");
+    refreshSession();
+    return true;
+  };
+
+  const closeSession = async (counted: number | null, note: string) => {
+    if (!session) return null;
+    const { data, error: err } = await supabase.rpc("pos_close_session", { p_session: session.id, p_counted: counted, p_note: note || null });
+    if (err) {
+      toast(`Fermeture impossible : ${friendlyError(err.message)}`, "error");
+      return null;
+    }
+    const closed = data as CashSession;
+    toast("Fermeture de caisse enregistrée");
+    setSession(null);
+    setSales([]);
+    setLastClosed(closed);
+    setCart([]);
+    return closed;
+  };
+
+  /** Ouvre la fermeture (ou le point du jour si la base n'a pas les sessions). */
+  const startClosing = () => {
+    if (session) return setClosing(session);
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    setClosing({ id: "", status: "ouverte", opened_at: start.toISOString(), opening_float: 0, counted_cash: null, expected_cash: null, totals: null, note: null });
+  };
 
   /** Toucher un produit ouvre le choix de la quantité (pas d'ajout involontaire en double). */
   const openPicker = (p: Product) => {
@@ -222,7 +337,7 @@ export default function PosPage() {
     },
     [products, cart, toast],
   );
-  useScannerInput(handleCode, !picker && !cartOpen && !scanning);
+  useScannerInput(handleCode, !picker && !cartOpen && !scanning && !cashClosed && !closing && !openingSheet && !historyOpen);
 
   const ticketHtml = useCallback(
     async (sale: Sale) => {
@@ -316,7 +431,7 @@ export default function PosPage() {
     setCartOpen(false);
     if (settings.autoPrint) printTicket(sale);
     loadProducts();
-    loadSales();
+    refreshSession();
   };
 
   const cancelSale = async () => {
@@ -327,7 +442,7 @@ export default function PosPage() {
     if (err) return toast(`Annulation échouée : ${friendlyError(err.message)}`, "error");
     toast("Vente annulée, articles remis en stock");
     loadProducts();
-    loadSales();
+    refreshSession();
   };
 
   if (!currentStore) {
@@ -399,18 +514,77 @@ export default function PosPage() {
     <div className={`lg:grid lg:grid-cols-[1fr_380px] lg:gap-6 ${cart.length ? "pb-20 lg:pb-0" : ""}`}>
       {/* Produits */}
       <section className="min-w-0 space-y-4">
-        <div className="flex items-center gap-2 rounded-2xl bg-sky-900 px-4 py-3 text-white">
+        <div className={`flex items-center gap-2 rounded-2xl px-4 py-3 text-white ${cashClosed ? "bg-ink" : "bg-sky-900"}`}>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xs text-sky-300">{currentStore.name} · aujourd&apos;hui · {validSales.length} vente(s)</p>
-            <p className="font-display text-xl font-bold">{formatCurrency(todayTotal)}</p>
+            {cashClosed ? (
+              <>
+                <p className="truncate text-xs text-white/60">{currentStore.name}</p>
+                <p className="flex items-center gap-1.5 whitespace-nowrap font-display text-lg font-bold"><LockKeyhole className="h-4 w-4 shrink-0" /> Caisse fermée</p>
+              </>
+            ) : (
+              <>
+                <p className="truncate text-xs text-sky-300">
+                  <span className="hidden sm:inline">{currentStore.name} · </span>
+                  {session ? `Ouverte à ${new Date(session.opened_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}` : "aujourd'hui"} · {validSales.length} vente(s)
+                </p>
+                <p className="font-display text-xl font-bold">{session === undefined && sessionsReady ? "…" : formatCurrency(todayTotal)}</p>
+              </>
+            )}
           </div>
-          <button onClick={() => setClosingOpen(true)} className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-white/15 px-3 text-sm font-semibold hover:bg-white/25">
-            <ClipboardList className="h-4 w-4" /> Clôture
-          </button>
+          {cashClosed ? (
+            canWrite && (
+              <button onClick={() => setOpeningSheet(true)} className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-wax px-3 text-sm font-bold text-ink hover:bg-wax-dark">
+                <Unlock className="h-4 w-4" /> Ouvrir
+              </button>
+            )
+          ) : (
+            session !== undefined && (
+              <button onClick={startClosing} className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-white/15 px-3 text-sm font-semibold hover:bg-white/25">
+                {session ? <LockKeyhole className="h-4 w-4" /> : <ClipboardList className="h-4 w-4" />} {session ? "Fermer" : "Clôture"}
+              </button>
+            )
+          )}
+          {sessionsReady && (
+            <button onClick={() => setHistoryOpen(true)} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15 hover:bg-white/25" aria-label="Historique des fermetures de caisse">
+              <History className="h-4 w-4" />
+            </button>
+          )}
           <button onClick={() => setSettingsOpen(true)} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15 hover:bg-white/25" aria-label="Réglages de la caisse">
             <Settings2 className="h-4 w-4" />
           </button>
         </div>
+
+        {sessionError && (
+          <p className="flex items-center justify-between gap-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
+            <span>État de la caisse introuvable : {sessionError}</span>
+            <button onClick={refreshSession} className="shrink-0 font-semibold underline">Réessayer</button>
+          </p>
+        )}
+
+        {cashClosed ? (
+          <div className="rounded-2xl border border-gray-200 bg-white px-5 py-8 text-center">
+            <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-gray-100">
+              <LockKeyhole className="h-6 w-6 text-ink" />
+            </span>
+            <h2 className="mt-3 font-display text-xl font-bold text-ink">La caisse est fermée</h2>
+            <p className="mx-auto mt-1 max-w-xs text-sm text-gray-500">
+              {lastClosed?.closed_at
+                ? `Dernière fermeture le ${new Date(lastClosed.closed_at).toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })} : ${formatCurrency(Number(lastClosed.totals?.total ?? 0))} encaissés.`
+                : "Ouvrez la caisse pour commencer une session de ventes."}
+            </p>
+            {canWrite ? (
+              <button onClick={() => setOpeningSheet(true)} className="mx-auto mt-5 flex h-12 items-center justify-center gap-2 rounded-xl bg-wax px-6 text-sm font-bold text-ink hover:bg-wax-dark">
+                <Unlock className="h-4 w-4" /> Ouvrir une nouvelle session
+              </button>
+            ) : (
+              <p className="mt-4 text-sm font-medium text-ink">Demandez à un responsable d&apos;ouvrir la caisse.</p>
+            )}
+            <button onClick={() => setHistoryOpen(true)} className="mx-auto mt-2 flex h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold text-sky-700 hover:bg-sky-50">
+              <History className="h-4 w-4" /> Voir les fermetures
+            </button>
+          </div>
+        ) : (
+        <>
 
         <div className="flex gap-2">
           <form
@@ -492,11 +666,13 @@ export default function PosPage() {
           <ul className={gridClass}>{visible.map(productCard)}</ul>
         )}
 
-        <TodaySales sales={sales} onOpen={setOpenSale} />
+        <TodaySales sales={sales} onOpen={setOpenSale} title={session ? "Ventes de la session" : "Ventes du jour"} />
+        </>
+        )}
       </section>
 
       {/* Panier — colonne fixe sur ordinateur */}
-      <aside className="hidden lg:block">
+      <aside className={cashClosed ? "hidden" : "hidden lg:block"}>
         <div className="sticky top-24 flex max-h-[calc(100dvh-7rem)] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white">
           <CartPanel {...cartProps} />
         </div>
@@ -601,14 +777,42 @@ export default function PosPage() {
         </Sheet>
       )}
 
-      {closingOpen && (
-        <ClosingSheet
-          sales={sales}
+      {closing && (
+        <CloseSessionSheet
+          session={closing}
+          liveTotals={liveTotals}
+          top={topProducts}
+          orgName={org?.name ?? "WiFacture"}
+          storeName={currentStore.name}
+          paper={settings.paper}
+          canWrite={canWrite}
+          onValidate={closing.id ? closeSession : null}
+          onNewSession={() => {
+            setClosing(null);
+            setOpeningSheet(true);
+          }}
+          onCopied={() => toast("Récapitulatif copié")}
+          onClose={() => setClosing(null)}
+        />
+      )}
+
+      {openingSheet && (
+        <OpenSessionSheet
+          storeName={currentStore.name}
+          suggested={lastClosed?.counted_cash ?? null}
+          onOpen={openSession}
+          onClose={() => setOpeningSheet(false)}
+        />
+      )}
+
+      {historyOpen && (
+        <SessionHistorySheet
+          storeId={currentStore.id}
           orgName={org?.name ?? "WiFacture"}
           storeName={currentStore.name}
           paper={settings.paper}
           onCopied={() => toast("Récapitulatif copié")}
-          onClose={() => setClosingOpen(false)}
+          onClose={() => setHistoryOpen(false)}
         />
       )}
 
@@ -650,23 +854,6 @@ export default function PosPage() {
 }
 
 /* ─────────────── Éléments de la caisse ─────────────── */
-
-function Sheet({ onClose, label, title, z = "z-[55]", children }: { onClose: () => void; label: string; title?: string; z?: string; children: React.ReactNode }) {
-  return (
-    <div className={`fixed inset-0 ${z} flex items-end justify-center sm:items-center`} role="dialog" aria-modal="true" aria-label={label}>
-      <div className="fade-in absolute inset-0 bg-ink/60" onClick={onClose} />
-      <div className="sheet-up relative flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-white pb-[env(safe-area-inset-bottom)] sm:rounded-3xl">
-        <div className={`flex shrink-0 items-center gap-3 px-5 pt-4 ${title ? "justify-between pb-3" : "justify-end"}`}>
-          {title && <h2 className="min-w-0 truncate font-display text-lg font-bold text-ink">{title}</h2>}
-          <button onClick={onClose} className="rounded-full bg-gray-100 p-2" aria-label="Fermer">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
-      </div>
-    </div>
-  );
-}
 
 function CartPanel(props: {
   cart: CartLine[];
@@ -921,11 +1108,11 @@ function QuantitySheet(props: {
   );
 }
 
-function TodaySales({ sales, onOpen }: { sales: Sale[]; onOpen: (s: Sale) => void }) {
+function TodaySales({ sales, onOpen, title }: { sales: Sale[]; onOpen: (s: Sale) => void; title: string }) {
   if (sales.length === 0) return null;
   return (
     <section className="pt-4">
-      <h2 className="mb-2 font-display text-lg font-bold text-ink">Ventes du jour</h2>
+      <h2 className="mb-2 font-display text-lg font-bold text-ink">{title}</h2>
       <ul className="divide-y divide-gray-100 overflow-hidden rounded-2xl border border-gray-200 bg-white">
         {sales.map((s) => (
           <li key={s.id}>
@@ -945,125 +1132,6 @@ function TodaySales({ sales, onOpen }: { sales: Sale[]; onOpen: (s: Sale) => voi
         ))}
       </ul>
     </section>
-  );
-}
-
-/* ─────────────── Clôture de caisse du jour ─────────────── */
-
-function ClosingSheet({
-  sales, orgName, storeName, paper, onCopied, onClose,
-}: { sales: Sale[]; orgName: string; storeName: string; paper: "58" | "80"; onCopied: () => void; onClose: () => void }) {
-  const valid = sales.filter((s) => s.status === "validée");
-  const cancelled = sales.filter((s) => s.status === "annulée");
-  const total = valid.reduce((s, x) => s + Number(x.total), 0);
-  const byMethod = METHODS.map((m) => {
-    const list = valid.filter((s) => s.payment_method === m.id);
-    return { method: m.id, count: list.length, amount: list.reduce((s, x) => s + Number(x.total), 0) };
-  }).filter((r) => r.count > 0);
-  const products = new Map<string, { qty: number; amount: number }>();
-  for (const s of valid)
-    for (const i of s.sale_items ?? []) {
-      const cur = products.get(i.name) ?? { qty: 0, amount: 0 };
-      products.set(i.name, { qty: cur.qty + i.quantity, amount: cur.amount + Number(i.total) });
-    }
-  const top = Array.from(products.entries()).sort((a, b) => b[1].amount - a[1].amount).slice(0, 5);
-  const items = valid.reduce((n, s) => n + (s.sale_items ?? []).reduce((k, i) => k + i.quantity, 0), 0);
-  const [stamp] = useState(() => new Date());
-  const date = stamp.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-  const time = stamp.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-
-  const text = [
-    `Clôture de caisse — ${orgName}`,
-    `${storeName} · ${date} à ${time}`,
-    "",
-    `Total encaissé : ${fmtF(total)}`,
-    `${valid.length} vente(s) · ${items} article(s)`,
-    ...byMethod.map((r) => `• ${r.method} : ${fmtF(r.amount)} (${r.count})`),
-    cancelled.length ? `Ventes annulées : ${cancelled.length} (${fmtF(cancelled.reduce((s, x) => s + Number(x.total), 0))})` : null,
-    top.length ? "\nMeilleures ventes :" : null,
-    ...top.map(([name, v]) => `• ${v.qty} × ${name} : ${fmtF(v.amount)}`),
-    "",
-    "Envoyé depuis WiFacture",
-  ]
-    .filter((l) => l !== null)
-    .join("\n");
-
-  const share = async () => {
-    if (await nativeShare({ title: `Clôture de caisse ${storeName}`, text })) return;
-    window.open(whatsappShareUrl(text), "_blank", "noopener,noreferrer");
-  };
-  const print = () =>
-    printHtml(
-      `<pre style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:${paper === "58" ? 11 : 12}px;white-space:pre-wrap;margin:0">${escapeHtml(text)}</pre>`,
-      paper,
-    );
-
-  return (
-    <Sheet onClose={onClose} label="Clôture de caisse" title="Clôture du jour">
-      <div className="space-y-4 px-5 pb-5">
-        <p className="text-sm text-gray-500">{storeName} · {date}</p>
-        <div className="rounded-2xl bg-sky-900 p-4 text-white">
-          <p className="text-xs text-sky-300">Total encaissé</p>
-          <p className="font-display text-3xl font-bold">{formatCurrency(total)}</p>
-          <p className="mt-1 text-xs text-sky-200">
-            {valid.length} vente(s) · {items} article(s){cancelled.length ? ` · ${cancelled.length} annulée(s)` : ""}
-          </p>
-        </div>
-        {byMethod.length > 0 ? (
-          <ul className="divide-y divide-gray-100 rounded-xl border border-gray-100">
-            {byMethod.map((r) => (
-              <li key={r.method} className="flex items-center justify-between px-3 py-2.5 text-sm">
-                <span className="text-ink">{r.method} <span className="text-gray-400">· {r.count}</span></span>
-                <span className="font-semibold text-ink">{formatCurrency(r.amount)}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="rounded-xl bg-gray-50 p-4 text-center text-sm text-gray-500">Aucune vente aujourd&apos;hui dans cette boutique.</p>
-        )}
-        {top.length > 0 && (
-          <div>
-            <p className="mb-1.5 text-sm font-semibold text-ink">Meilleures ventes</p>
-            <ul className="space-y-1 text-sm">
-              {top.map(([name, v]) => (
-                <li key={name} className="flex justify-between gap-3">
-                  <span className="min-w-0 truncate text-gray-600">{v.qty} × {name}</span>
-                  <span className="shrink-0 font-medium text-ink">{formatCurrency(v.amount)}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <p className="text-xs text-gray-500">Envoyez ce récapitulatif à votre responsable par WhatsApp, email ou une autre application.</p>
-        <button onClick={share} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 text-sm font-semibold text-white hover:bg-sky-700">
-          <Share2 className="h-4 w-4" /> Partager la clôture
-        </button>
-        <div className="grid grid-cols-4 gap-2">
-          <a href={whatsappShareUrl(text)} target="_blank" rel="noreferrer" className="flex h-14 flex-col items-center justify-center gap-1 rounded-xl border border-gray-200 text-[11px] font-semibold text-ink">
-            <MessageCircle className="h-4 w-4 text-[#25D366]" /> WhatsApp
-          </a>
-          <a href={emailShareUrl(`Clôture de caisse ${storeName} — ${date}`, text)} className="flex h-14 flex-col items-center justify-center gap-1 rounded-xl border border-gray-200 text-[11px] font-semibold text-ink">
-            <Mail className="h-4 w-4" /> Email
-          </a>
-          <button
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(text);
-                onCopied();
-              } catch {
-                /* presse-papiers indisponible */
-              }
-            }}
-            className="flex h-14 flex-col items-center justify-center gap-1 rounded-xl border border-gray-200 text-[11px] font-semibold text-ink"
-          >
-            <Copy className="h-4 w-4" /> Copier
-          </button>
-          <button onClick={print} className="flex h-14 flex-col items-center justify-center gap-1 rounded-xl border border-gray-200 text-[11px] font-semibold text-ink">
-            <Printer className="h-4 w-4" /> Imprimer
-          </button>
-        </div>
-      </div>
-    </Sheet>
   );
 }
 

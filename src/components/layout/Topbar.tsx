@@ -5,6 +5,7 @@ import { Store as StoreIcon, Building2, ChevronDown, ArrowLeft } from "lucide-re
 import { useOrg } from "@/lib/org-context";
 import { titleForPath } from "./nav";
 import { PlanBadge } from "./PlanBadge";
+import { NotificationBell } from "./NotificationBell";
 
 /** Sélecteur de boutique : visible dès qu'il y a plus d'une boutique. */
 export function StoreSwitcher({ compact = false }: { compact?: boolean }) {
@@ -89,6 +90,7 @@ export function Topbar() {
           <p className="truncate text-xs text-gray-500">{org?.name}</p>
         </div>
         <StoreSwitcher compact />
+        <NotificationBell />
       </div>
 
       {/* Ordinateur */}
@@ -99,6 +101,7 @@ export function Topbar() {
           <OrgSwitcher />
           <StoreSwitcher />
           <PlanBadge />
+          <NotificationBell />
         </div>
       </div>
     </header>
