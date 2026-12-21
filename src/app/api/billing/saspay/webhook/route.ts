@@ -10,9 +10,19 @@ import { reconcilePendingSaspay } from "@/lib/server/billing";
  *    chaque paiement SasPay encore en attente. Rien n'est activé sur la seule foi du webhook.
  * 3. Idempotent : billing_confirm_payment n'active qu'une fois un même paiement.
  */
+// Vérification de l'adresse par SasPay (ou par un navigateur) : l'endpoint répond qu'il est en ligne.
+export function GET() {
+  return Response.json({ ok: true });
+}
+export function HEAD() {
+  return new Response(null, { status: 200 });
+}
+
 export async function POST(request: Request) {
   const secret = process.env.SASPAY_WEBHOOK_SECRET;
-  if (!secret) return new Response("Webhook non configuré", { status: 503 });
+  // Le secret n'est affiché par SasPay qu'après la création du webhook : en attendant, on accuse
+  // réception sans rien traiter (les paiements restent vérifiés au retour du client et chaque matin).
+  if (!secret) return Response.json({ ok: true, configured: false });
 
   const raw = await request.text();
   const ok = verifySaspayWebhook(raw, request.headers.get("x-webhook-signature"), request.headers.get("x-webhook-timestamp"), secret);
