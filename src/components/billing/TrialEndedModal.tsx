@@ -33,7 +33,7 @@ export function TrialEndedModal() {
   useEffect(() => {
     if (!expired || !key) return;
     const t = setTimeout(() => setDismissed(sessionStorage.getItem(key) === "1"), 0);
-    paymentConfig().then((c) => setOnline(c.fedapay || c.wave));
+    paymentConfig().then((c) => setOnline(c.saspay || c.wave));
     return () => clearTimeout(t);
   }, [expired, key]);
 
@@ -108,7 +108,7 @@ export function TrialEndedModal() {
         {error && <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
         <ul className="mt-4 space-y-1 text-xs text-gray-500">
-          <li className="flex gap-1.5"><Check className="h-3.5 w-3.5 shrink-0 text-sky-600" /> {online ? "Paiement sécurisé par Mobile Money ou carte bancaire" : "Paiement par Wave, Orange Money ou espèces via WhatsApp"}</li>
+          <li className="flex gap-1.5"><Check className="h-3.5 w-3.5 shrink-0 text-sky-600" /> {online ? "Paiement sécurisé : Wave, Orange Money, Free Money et Mobile Money de la sous-région" : "Paiement par Wave, Orange Money ou espèces via WhatsApp"}</li>
           <li className="flex gap-1.5"><Check className="h-3.5 w-3.5 shrink-0 text-sky-600" /> Forfait activé dès la confirmation du paiement</li>
         </ul>
 

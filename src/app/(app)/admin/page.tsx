@@ -56,7 +56,7 @@ type Filter = "all" | "trial" | "paid" | "expiring" | "expired" | "free" | "susp
 
 const DAY = 86_400_000;
 const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://wi-facture.vercel.app";
-const METHOD_LABEL: Record<string, string> = { manuel: "Espèces / virement", wave: "Wave", orange_money: "Orange Money", fedapay: "FedaPay (Mobile Money / carte)" };
+const METHOD_LABEL: Record<string, string> = { manuel: "Espèces / virement", wave: "Wave", orange_money: "Orange Money", saspay: "SasPay (Mobile Money)", fedapay: "FedaPay" };
 type View = "orgs" | "crm" | "support" | "money" | "payments" | "news";
 const VIEWS: View[] = ["orgs", "crm", "support", "money", "payments", "news"];
 

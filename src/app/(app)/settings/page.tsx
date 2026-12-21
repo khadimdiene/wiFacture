@@ -378,7 +378,7 @@ function BillingTab() {
   const { org, plan, usage, isAdmin, refresh } = useOrg();
   const [cycle, setCycle] = useState<"mensuel" | "annuel">("annuel");
   const [online, setOnline] = useState<PaymentConfig | null>(null);
-  const [provider, setProvider] = useState<PayProvider>("fedapay");
+  const [provider, setProvider] = useState<PayProvider>("saspay");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [payments, setPayments] = useState<PaymentRow[]>([]);
@@ -386,7 +386,7 @@ function BillingTab() {
   useEffect(() => {
     paymentConfig().then((c) => {
       setOnline(c);
-      setProvider(c.fedapay ? "fedapay" : "wave");
+      setProvider(c.saspay ? "saspay" : "wave");
     });
   }, []);
 
@@ -420,7 +420,7 @@ function BillingTab() {
     return whatsappLink(`Bonjour, je souhaite payer le forfait ${p.name} (${c}${price ? `, ${formatFcfa(price)}` : ""}) pour « ${org.name} ».`);
   };
 
-  const onlineOn = Boolean(online?.wave || online?.fedapay);
+  const onlineOn = Boolean(online?.wave || online?.saspay);
   const pay = async (code: string, c: "mensuel" | "annuel") => {
     setError("");
     if (!onlineOn) {
@@ -501,11 +501,11 @@ function BillingTab() {
         </div>
       </div>
 
-      {online?.wave && online.fedapay && isAdmin && (
+      {online?.wave && online.saspay && isAdmin && (
         <div className="flex flex-wrap items-center gap-2 text-sm" role="radiogroup" aria-label="Moyen de paiement">
           <span className="text-gray-500">Payer avec</span>
           {([
-            ["fedapay", "Mobile Money ou carte"],
+            ["saspay", "Mobile Money"],
             ["wave", "Wave"],
           ] as const).map(([id, label]) => (
             <button
@@ -573,10 +573,10 @@ function BillingTab() {
       </div>
 
       <div className="rounded-2xl border border-gray-200 bg-white p-4 text-sm text-gray-600">
-        {onlineOn && provider === "fedapay" && online?.fedapay ? (
+        {onlineOn && provider === "saspay" && online?.saspay ? (
           <>
-            Le paiement se fait sur la page sécurisée de <b className="text-ink">FedaPay</b> : Mobile Money (MTN, Moov, Free, Airtel, Mixx selon le pays)
-            ou carte Visa / Mastercard. Votre forfait est activé dès que le paiement est confirmé ; une période renouvelée s&apos;ajoute à la fin de la période en cours.{" "}
+            Le paiement se fait sur la page sécurisée de <b className="text-ink">SasPay</b> : Wave, Orange Money, Free Money ou Wizall au Sénégal,
+            et le Mobile Money des autres pays (MTN, Moov, Orange…). Votre forfait est activé dès que le paiement est confirmé ; une période renouvelée s&apos;ajoute à la fin de la période en cours.{" "}
           </>
         ) : onlineOn ? (
           <>
@@ -587,7 +587,7 @@ function BillingTab() {
           <>Le paiement en ligne arrive bientôt. En attendant, envoyez votre demande sur WhatsApp : votre forfait est activé dès réception du paiement. </>
         )}
         <a href={whatsappLink(`Bonjour, je souhaite payer mon abonnement WiFacture pour « ${org.name} » par Wave, Orange Money ou en espèces.`)} target="_blank" rel="noreferrer" className="font-semibold text-sky-700 underline">
-          Payer par {online?.wave ? "" : "Wave, "}Orange Money ou en espèces
+          Payer par {online?.wave || online?.saspay ? "" : "Wave, Orange Money ou "}{online?.wave || online?.saspay ? "virement ou en espèces" : "en espèces"}
         </a>
       </div>
 
@@ -604,7 +604,7 @@ function BillingTab() {
                       {planByCode(pm.plan).name} · {pm.months >= 12 ? `${pm.months / 12} an${pm.months >= 24 ? "s" : ""}` : `${pm.months} mois`}
                     </p>
                     <p className="text-xs text-gray-500">
-                      {new Date(pm.paid_at ?? pm.created_at).toLocaleDateString("fr-FR")} · {pm.provider === "manuel" ? "Espèces / virement" : pm.provider === "wave" ? "Wave" : pm.provider === "fedapay" ? "Mobile Money / carte" : "Orange Money"}
+                      {new Date(pm.paid_at ?? pm.created_at).toLocaleDateString("fr-FR")} · {pm.provider === "manuel" ? "Espèces / virement" : pm.provider === "wave" ? "Wave" : pm.provider === "saspay" ? "Mobile Money" : pm.provider === "fedapay" ? "Mobile Money / carte" : "Orange Money"}
                     </p>
                   </div>
                   <div className="shrink-0 text-right">

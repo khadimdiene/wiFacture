@@ -1,5 +1,7 @@
 import { serviceClient, SITE_URL } from "@/lib/server/supabase-server";
 import { brandedEmail, emailConfigured, sendEmail } from "@/lib/server/email";
+import { saspayConfigured } from "@/lib/server/saspay";
+import { reconcilePendingSaspay } from "@/lib/server/billing";
 
 // Laisse le temps d'envoyer un lot important de relances.
 export const maxDuration = 60;
@@ -25,7 +27,11 @@ export async function GET(request: Request) {
   if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
     return new Response("Non autorisé", { status: 401 });
   }
-  if (!emailConfigured()) return Response.json({ skipped: "RESEND_API_KEY ou EMAIL_FROM manquant" });
+  // Rattrapage quotidien des paiements SasPay restés en attente (webhook manqué, client parti avant le retour).
+  let saspay: { checked: number; paid: number } | null = null;
+  if (saspayConfigured()) saspay = await reconcilePendingSaspay().catch((err) => (console.error("Rattrapage SasPay", err), null));
+
+  if (!emailConfigured()) return Response.json({ skipped: "RESEND_API_KEY ou EMAIL_FROM manquant", saspay });
 
   const db = serviceClient();
   const { data, error } = await db.rpc("billing_due_reminders");
@@ -52,7 +58,7 @@ export async function GET(request: Request) {
         .eq("organization_id", r.organization_id).eq("kind", r.kind).eq("expires_at", r.plan_expires_at);
     }
   }
-  return Response.json({ due: data?.length ?? 0, sent, failed: failed.length });
+  return Response.json({ due: data?.length ?? 0, sent, failed: failed.length, saspay });
 }
 
 function reminderContent(r: Due) {

@@ -1112,7 +1112,7 @@ create table if not exists public.payments (
   months           integer not null check (months between 1 and 36),
   amount           integer not null check (amount >= 0),
   currency         text not null default 'XOF',
-  provider         text not null check (provider in ('wave','orange_money','manuel','fedapay')),
+  provider         text not null check (provider in ('wave','orange_money','manuel','fedapay','saspay')),
   status           text not null default 'en_attente' check (status in ('en_attente','payé','échoué','expiré')),
   provider_ref     text,          -- session du prestataire (Wave : cos-…)
   provider_txn     text,          -- transaction du prestataire (Wave : T_…)
@@ -1128,7 +1128,7 @@ create index if not exists payments_org_idx on public.payments(organization_id, 
 do $$ begin
   alter table public.payments drop constraint if exists payments_provider_check;
   alter table public.payments add constraint payments_provider_check
-    check (provider in ('wave','orange_money','manuel','fedapay'));
+    check (provider in ('wave','orange_money','manuel','fedapay','saspay'));
 end $$;
 create unique index if not exists payments_provider_ref_idx on public.payments(provider, provider_ref) where provider_ref is not null;
 
@@ -1203,7 +1203,7 @@ begin
   if not public.can_admin(v_org) then
     raise exception 'Seul le propriétaire ou un administrateur peut payer l''abonnement.';
   end if;
-  if p_provider not in ('wave','orange_money','fedapay') then raise exception 'Moyen de paiement invalide.'; end if;
+  if p_provider not in ('wave','orange_money','fedapay','saspay') then raise exception 'Moyen de paiement invalide.'; end if;
   if p_cycle not in ('mensuel','annuel') then raise exception 'Période invalide.'; end if;
 
   v_amount := public.plan_price(p_plan, p_cycle);
