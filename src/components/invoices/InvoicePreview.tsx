@@ -1,146 +1,209 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { Invoice, Client } from "@/lib/types";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { supabase } from "@/lib/supabase";
+import { useOrg } from "@/lib/org-context";
+
+interface CompanySettings {
+  legal_name?: string | null;
+  logo_url?: string | null;
+  social_address?: string | null;
+  email?: string | null;
+  pro_phone?: string | null;
+  ninea?: string | null;
+  rccm?: string | null;
+}
 
 interface InvoicePreviewProps {
-  invoice: Partial<Invoice>;
+  invoice: Partial<Invoice> & { documentType?: string };
   client?: Client | null;
 }
 
+/** Largeur d'une page A4 à l'écran (210 mm à 96 ppp). */
+export const A4_WIDTH = 794;
+
+/**
+ * Document au format A4 fixe : identique à l'écran, en PDF et à l'impression.
+ * Sur téléphone, il est réduit à la largeur de l'écran par <FitToWidth>.
+ */
 export function InvoicePreview({ invoice, client }: InvoicePreviewProps) {
-  const displayClient = client;
-  const [company, setCompany] = useState<any>(null);
+  const { org } = useOrg();
+  const [company, setCompany] = useState<CompanySettings | null>(null);
+  const [fetchedClient, setFetchedClient] = useState<Client | null>(null);
 
   useEffect(() => {
-    supabase.from('company_settings').select('*').limit(1).single().then(({ data }) => {
-      if (data) setCompany(data);
+    let q = supabase.from("company_settings").select("*");
+    if (org?.id) q = q.eq("organization_id", org.id);
+    q.limit(1).maybeSingle().then(({ data }) => {
+      if (data) setCompany(data as CompanySettings);
     });
-  }, []);
+  }, [org?.id]);
+
+  // Fiche du client quand la page ne la fournit pas (page de la facture).
+  useEffect(() => {
+    if (client || !invoice.clientId) return;
+    supabase
+      .from("clients")
+      .select("id, name, email, phone, address")
+      .eq("id", invoice.clientId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data) setFetchedClient(data as Client);
+      });
+  }, [client, invoice.clientId]);
+
+  const shown = client ?? fetchedClient;
+  const customerName = shown?.name || invoice.customer;
+  const title = (invoice.documentType || "Facture").toUpperCase();
+  const companyName = company?.legal_name || org?.name || "WiFacture";
 
   return (
-    <div className="bg-white p-8 sm:p-12 border border-gray-200 rounded-xl shadow-sm min-h-[800px] flex flex-col relative text-gray-900">
-      {/* Decorative Top Border */}
-      <div className="absolute top-0 left-0 w-full h-2 bg-sky-500 rounded-t-xl" />
+    <div className="relative flex min-h-[1060px] w-full flex-col bg-white px-12 pb-10 pt-12 text-[15px] text-gray-900 [print-color-adjust:exact] [-webkit-print-color-adjust:exact]">
+      <div className="absolute left-0 top-0 h-2 w-full bg-sky-600" />
 
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start gap-6 border-b border-gray-100 pb-8">
+      <div className="flex items-start justify-between gap-6 border-b border-gray-100 pb-8">
         <div>
-          <h2 className="text-3xl font-bold tracking-tight text-gray-900">FACTURE</h2>
-          <div className="mt-2 text-gray-500 font-medium">
-            Ref: <span className="text-gray-900">{invoice.reference || "Brouillon"}</span>
-          </div>
+          <h2 className="text-3xl font-bold tracking-tight text-gray-900">{title}</h2>
+          <p className="mt-2 font-medium text-gray-500">
+            N° <span className="text-gray-900">{invoice.reference || "Brouillon"}</span>
+          </p>
         </div>
-        <div className="text-right">
+        <div className="max-w-[320px] text-right">
           {company?.logo_url ? (
-            <img src={company.logo_url} alt={company.legal_name} className="h-12 object-contain ml-auto mb-2" />
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={company.logo_url} alt={companyName} crossOrigin="anonymous" className="mb-2 ml-auto h-14 object-contain" />
           ) : (
-            <div className="text-2xl font-black text-sky-500 tracking-tighter">{company?.legal_name || "WiFacture"}</div>
+            <p className="text-2xl font-black tracking-tight text-sky-700">{companyName}</p>
           )}
-          <div className="mt-2 text-sm text-gray-500 space-y-1">
-            <p>{company?.social_address || "Adresse non définie"}</p>
-            <p>{company?.email || ""}</p>
-            <p>{company?.pro_phone || ""}</p>
+          <div className="mt-2 space-y-0.5 text-sm text-gray-500">
+            {company?.logo_url && <p className="font-semibold text-gray-800">{companyName}</p>}
+            {company?.social_address && <p>{company.social_address}</p>}
+            {company?.email && <p>{company.email}</p>}
+            {company?.pro_phone && <p>{company.pro_phone}</p>}
           </div>
         </div>
       </div>
 
-      {/* Info Section */}
-      <div className="flex flex-col sm:flex-row justify-between gap-8 py-8 border-b border-gray-100">
+      <div className="flex justify-between gap-8 border-b border-gray-100 py-8">
         <div>
-          <h3 className="text-sm font-bold uppercase tracking-wider text-gray-400 mb-3">Facturé à</h3>
-          {displayClient ? (
-            <div className="space-y-1">
-              <p className="font-bold text-lg">{displayClient.name}</p>
-              <p className="text-gray-600">{displayClient.address}</p>
-              <p className="text-gray-600">{displayClient.email}</p>
-              <p className="text-gray-600">{displayClient.phone}</p>
+          <h3 className="mb-3 text-sm font-semibold text-gray-400">Facturé à</h3>
+          {customerName ? (
+            <div className="space-y-0.5">
+              <p className="text-lg font-bold">{customerName}</p>
+              {shown?.address && <p className="text-gray-600">{shown.address}</p>}
+              {shown?.email && <p className="text-gray-600">{shown.email}</p>}
+              {shown?.phone && <p className="text-gray-600">{shown.phone}</p>}
             </div>
           ) : (
-            <p className="text-gray-400 italic">Client non sélectionné</p>
+            <p className="italic text-gray-400">Choisissez un client</p>
           )}
         </div>
-        <div className="space-y-4 min-w-[200px]">
+        <div className="min-w-[200px] space-y-4">
           <div>
-            <h3 className="text-sm font-bold uppercase tracking-wider text-gray-400 mb-1">Date d'émission</h3>
+            <h3 className="mb-1 text-sm font-semibold text-gray-400">Date d&apos;émission</h3>
             <p className="font-semibold">{invoice.date ? formatDate(invoice.date) : "-"}</p>
           </div>
           <div>
-            <h3 className="text-sm font-bold uppercase tracking-wider text-gray-400 mb-1">Date d'échéance</h3>
+            <h3 className="mb-1 text-sm font-semibold text-gray-400">Date d&apos;échéance</h3>
             <p className="font-semibold">{invoice.dueDate ? formatDate(invoice.dueDate) : "-"}</p>
           </div>
-          {invoice.status && (
-            <div>
-              <StatusBadge status={invoice.status} />
-            </div>
-          )}
+          {invoice.status && <StatusBadge status={invoice.status} />}
         </div>
       </div>
 
-      {/* Items Table */}
       <div className="flex-grow py-8">
         <table className="w-full text-left">
-          <thead className="bg-gray-50 border-y border-gray-200">
+          <thead className="border-y border-gray-200 bg-gray-50">
             <tr>
-              <th className="py-3 px-4 text-sm font-semibold text-gray-600">Description</th>
-              <th className="py-3 px-4 text-sm font-semibold text-gray-600 text-center w-24">Qté</th>
-              <th className="py-3 px-4 text-sm font-semibold text-gray-600 text-right w-32">Prix Unitaire</th>
-              <th className="py-3 px-4 text-sm font-semibold text-gray-600 text-right w-32">Total</th>
+              <th className="px-4 py-3 text-sm font-semibold text-gray-600">Description</th>
+              <th className="w-20 px-4 py-3 text-center text-sm font-semibold text-gray-600">Qté</th>
+              <th className="w-36 px-4 py-3 text-right text-sm font-semibold text-gray-600">Prix unitaire</th>
+              <th className="w-36 px-4 py-3 text-right text-sm font-semibold text-gray-600">Total</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {invoice.items && invoice.items.length > 0 ? (
               invoice.items.map((item, index) => (
                 <tr key={item.id || index}>
-                  <td className="py-4 px-4 text-gray-900">{item.description || "-"}</td>
-                  <td className="py-4 px-4 text-center text-gray-600">{item.quantity || 0}</td>
-                  <td className="py-4 px-4 text-right text-gray-600">{formatCurrency(item.unitPrice || 0)}</td>
-                  <td className="py-4 px-4 text-right font-medium text-gray-900">{formatCurrency(item.total || 0)}</td>
+                  <td className="px-4 py-4 text-gray-900">{item.description || "-"}</td>
+                  <td className="px-4 py-4 text-center text-gray-600">{item.quantity || 0}</td>
+                  <td className="px-4 py-4 text-right text-gray-600">{formatCurrency(item.unitPrice || 0)}</td>
+                  <td className="px-4 py-4 text-right font-medium text-gray-900">{formatCurrency(item.total || 0)}</td>
                 </tr>
               ))
             ) : (
               <tr>
-                <td colSpan={4} className="py-8 text-center text-gray-400 italic">
-                  Aucune ligne ajoutée.
-                </td>
+                <td colSpan={4} className="py-8 text-center italic text-gray-400">Aucune ligne ajoutée.</td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
 
-      {/* Totals */}
-      <div className="flex justify-end pt-6 border-t border-gray-200">
-        <div className="w-full sm:w-1/2 md:w-1/3 space-y-3">
+      <div className="flex justify-end border-t border-gray-200 pt-6">
+        <div className="w-[300px] space-y-3">
           <div className="flex justify-between text-gray-600">
             <span>Sous-total</span>
             <span>{formatCurrency(invoice.subtotal || 0)}</span>
           </div>
           <div className="flex justify-between text-gray-600">
-            <span>TVA (18%)</span>
+            <span>TVA (18 %)</span>
             <span>{formatCurrency(invoice.taxAmount || 0)}</span>
           </div>
-          <div className="flex justify-between text-xl font-bold text-gray-900 pt-3 border-t border-gray-200">
+          <div className="flex justify-between border-t border-gray-200 pt-3 text-xl font-bold text-gray-900">
             <span>Total TTC</span>
-            <span className="text-sky-600">{formatCurrency(invoice.amount || 0)}</span>
+            <span className="text-sky-700">{formatCurrency(invoice.amount || 0)}</span>
           </div>
         </div>
       </div>
-      
-      {/* Footer Notes */}
-      <div className="mt-12 pt-8 border-t border-gray-100 text-sm text-gray-400 text-center">
+
+      <div className="mt-12 border-t border-gray-100 pt-8 text-center text-sm text-gray-400">
         <p>Merci pour votre confiance.</p>
         <p>Les factures sont payables à réception sauf accord contraire.</p>
-        {company && (
-          <div className="mt-4 text-xs flex items-center justify-center gap-4 flex-wrap text-gray-400">
-            {company.ninea && <span>NINEA: {company.ninea}</span>}
-            {company.rccm && <span>RCCM: {company.rccm}</span>}
-            {company.social_address && <span>Adresse: {company.social_address}</span>}
+        {company && (company.ninea || company.rccm) && (
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-4 text-xs">
+            {company.ninea && <span>NINEA : {company.ninea}</span>}
+            {company.rccm && <span>RCCM : {company.rccm}</span>}
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Affiche un contenu de largeur fixe (page A4) réduit à la largeur disponible,
+ * sans barre de défilement horizontale : on voit toute la facture d'un coup d'œil.
+ */
+export function FitToWidth({ width = A4_WIDTH, children, innerId }: { width?: number; children: React.ReactNode; innerId?: string }) {
+  const outer = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  const [height, setHeight] = useState<number | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    const o = outer.current;
+    const i = inner.current;
+    if (!o || !i) return;
+    const update = () => {
+      const s = Math.min(1, o.clientWidth / width);
+      setScale(s);
+      setHeight(i.offsetHeight * s);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(o);
+    ro.observe(i);
+    return () => ro.disconnect();
+  }, [width]);
+
+  return (
+    <div ref={outer} className="w-full overflow-hidden" style={{ height }}>
+      <div ref={inner} id={innerId} style={{ width, transform: `scale(${scale})`, transformOrigin: "top left" }}>
+        {children}
       </div>
     </div>
   );

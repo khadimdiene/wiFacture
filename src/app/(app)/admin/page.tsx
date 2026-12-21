@@ -1,13 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Search, Building2, Wallet, BadgeCheck, CalendarClock, MessageCircle, ChevronDown } from "lucide-react";
+import { Search, Building2, Wallet, BadgeCheck, CalendarClock, MessageCircle, ChevronDown, Megaphone } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { friendlyError } from "@/lib/org-context";
 import { PLANS, planByCode, formatFcfa } from "@/lib/plans";
 import { formatCurrency } from "@/lib/utils";
 import { Modal } from "@/components/ui/Modal";
 import { SupportInbox, type AdminTicket } from "@/components/admin/SupportInbox";
+import { RevenueDashboard } from "@/components/admin/RevenueDashboard";
+import { useToast } from "@/components/ui/Toast";
 
 interface OrgRow {
   id: string;
@@ -65,9 +67,12 @@ export default function AdminPage() {
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [view, setView] = useState<"orgs" | "payments" | "support">(() =>
+  const [view, setView] = useState<"orgs" | "money" | "payments" | "support">(() =>
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("vue") === "support" ? "support" : "orgs",
   );
+  const toast = useToast();
+  const [lastCampaign, setLastCampaign] = useState<Record<string, string>>({});
+  const [campaignBusy, setCampaignBusy] = useState(false);
   const [tickets, setTickets] = useState<AdminTicket[]>([]);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -76,9 +81,14 @@ export default function AdminPage() {
   const load = useCallback(async () => {
     const [orgs, pays, tix] = await Promise.all([
       supabase.rpc("admin_list_organizations"),
-      supabase.rpc("admin_list_payments", { p_limit: 300 }),
+      supabase.rpc("admin_list_payments", { p_limit: 2000 }),
       supabase.rpc("admin_list_tickets"),
     ]);
+    // Dernières relances « passer au Pro » (absent tant que le script SQL n'est pas relancé).
+    const camp = await supabase.rpc("admin_campaign_last");
+    if (!camp.error) {
+      setLastCampaign(Object.fromEntries(((camp.data ?? []) as { organization_id: string; sent_at: string }[]).map((c) => [c.organization_id, c.sent_at])));
+    }
     if (orgs.error) setError(friendlyError(orgs.error.message));
     setRows((orgs.data ?? []) as OrgRow[]);
     setPayments((pays.data ?? []) as PaymentRow[]);
@@ -134,6 +144,29 @@ export default function AdminPage() {
     ["suspended", "Suspendues"],
   ];
 
+  const freeTargets = rows.filter((r) => r.effective_plan === "gratuit" && r.status === "actif" && r.owner_email);
+  const runCampaign = async () => {
+    if (!window.confirm(`Envoyer un email « Passez au forfait Pro » à ${freeTargets.length} entreprise(s) gratuite(s) ? Celles déjà relancées cette semaine sont ignorées.`)) return;
+    setCampaignBusy(true);
+    try {
+      const { data: sess } = await supabase.auth.getSession();
+      const res = await fetch("/api/admin/campaign", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${sess.session?.access_token ?? ""}`, "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) toast(out.error ?? "Relance impossible. Réessayez.", "error");
+      else {
+        toast(`${out.sent} email(s) envoyé(s)${out.skipped ? `, ${out.skipped} déjà relancée(s) cette semaine` : ""}${out.failed?.length ? `, ${out.failed.length} échec(s)` : ""}`, out.failed?.length ? "error" : undefined);
+        load();
+      }
+    } catch {
+      toast("Pas de connexion : relance non envoyée.", "error");
+    }
+    setCampaignBusy(false);
+  };
+
   if (loading) return <p className="py-16 text-center text-sm text-gray-500">Chargement…</p>;
   if (error) return <p className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>;
 
@@ -150,6 +183,7 @@ export default function AdminPage() {
         {(
           [
             ["orgs", `Entreprises (${rows.length})`],
+            ["money", "Revenus"],
             ["payments", `Paiements (${payments.length})`],
             ["support", `Support${tickets.some((t) => t.status === "ouvert") ? ` (${tickets.filter((t) => t.status === "ouvert").length})` : ""}`],
           ] as const
@@ -162,6 +196,8 @@ export default function AdminPage() {
 
       {view === "support" ? (
         <SupportInbox tickets={tickets} onChange={(t) => setTickets((list) => list.map((x) => (x.id === t.id ? t : x)))} />
+      ) : view === "money" ? (
+        <RevenueDashboard payments={payments} merchantSales30d={rows.reduce((s, r) => s + Number(r.sales_30d || 0), 0)} allTime={rows.reduce((s, r) => s + Number(r.paid_total || 0), 0)} now={now} />
       ) : view === "payments" ? (
         <PaymentsList payments={payments} />
       ) : (
@@ -189,6 +225,25 @@ export default function AdminPage() {
             </div>
           </div>
 
+          {filter === "free" && (
+            <div className="flex flex-col gap-3 rounded-2xl border border-wax bg-wax-light p-4 sm:flex-row sm:items-center">
+              <Megaphone className="h-6 w-6 shrink-0 text-amber-800" />
+              <div className="min-w-0 flex-1 text-sm text-amber-950">
+                <p className="font-semibold">Inviter les comptes gratuits à passer au Pro</p>
+                <p className="text-xs text-amber-900">
+                  Un email aux {freeTargets.length} propriétaire(s), au plus une fois par semaine chacun. Pour un message personnel, utilisez « Relancer » sur WhatsApp.
+                </p>
+              </div>
+              <button
+                onClick={runCampaign}
+                disabled={campaignBusy || freeTargets.length === 0}
+                className="h-11 shrink-0 rounded-xl bg-ink px-4 text-sm font-semibold text-white hover:bg-ink/90 disabled:opacity-50"
+              >
+                {campaignBusy ? "Envoi en cours…" : "Envoyer la relance par email"}
+              </button>
+            </div>
+          )}
+
           <ul className="grid gap-3 md:grid-cols-2">
             {visible.map((r) => {
               const left = daysLeft(r);
@@ -214,6 +269,7 @@ export default function AdminPage() {
                       : r.effective_plan === "gratuit"
                         ? `Inscrite le ${fmtDate(r.created_at)}`
                         : "Sans échéance"}
+                    {lastCampaign[r.id] && <span className="text-gray-400"> · relancée le {fmtDate(lastCampaign[r.id])}</span>}
                   </p>
                   <dl className="mt-3 grid grid-cols-4 gap-2 text-center">
                     <Mini label="Boutiques" value={r.stores_count} />
@@ -270,7 +326,7 @@ function whatsappReminder(r: OrgRow, expired: boolean) {
     const what = r.is_trial ? `votre essai WiFacture` : `votre forfait WiFacture ${planByCode(r.plan).name}`;
     return `${hello} ${what} pour « ${r.name} » ${expired ? "s'est terminé le" : "se termine le"} ${fmtDate(r.plan_expires_at)}. Vous pouvez le renouveler en 1 minute par Wave ici : ${link} — ou répondez à ce message pour payer par Orange Money ou en espèces.`;
   }
-  return `${hello} c'est l'équipe WiFacture. Comment se passe l'utilisation pour « ${r.name} » ? Le forfait Entreprise (150 000 F/an) vous donne des boutiques et des utilisateurs illimités : ${link}`;
+  return `${hello} c'est l'équipe WiFacture. Comment se passe l'utilisation pour « ${r.name} » ? Vous êtes au forfait Gratuit (1 boutique, 1 utilisateur, 50 produits). Passez au forfait Pro pour 5 000 F/mois ou 50 000 F/an : vendeurs, produits et factures en plus. Plusieurs boutiques ? Le forfait Entreprise est illimité pour 150 000 F/an. Paiement Wave en 1 minute ici : ${link}`;
 }
 
 /* ─────────────── Abonnement d'une entreprise ─────────────── */

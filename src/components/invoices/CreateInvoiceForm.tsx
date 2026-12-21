@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { InvoicePreview } from "@/components/invoices/InvoicePreview";
+import { FitToWidth, InvoicePreview } from "@/components/invoices/InvoicePreview";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
@@ -151,6 +151,7 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
         }
       } else if (data) {
         setIsDirty(false);
+        toast(`Document ${reference} enregistré : envoyez-le ou imprimez-le ci-dessous`);
         router.push(`/invoices/${data.id}`);
       }
     }
@@ -171,7 +172,8 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
   };
 
   const generatePDF = async () => {
-    const element = document.getElementById("invoice-preview-container");
+    // La page A4 elle-même (sans la réduction appliquée à l'écran).
+    const element = document.getElementById("invoice-preview-container")?.firstElementChild as HTMLElement | null;
     if (!element) return;
     const html2pdf = (await import("html2pdf.js")).default;
     const opt: any = {
@@ -400,8 +402,10 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
 
         {/* Real-time Preview */}
         <div className="flex-grow overflow-y-auto scrollbar-thin scrollbar-thumb-gray-300 rounded-xl border border-gray-200 bg-gray-50 shadow-sm p-4 sm:p-6">
-          <div className="text-xs" id="invoice-preview-container">
-            <InvoicePreview invoice={invoiceData} client={selectedClient} />
+          <div className="overflow-hidden rounded-lg shadow-sm">
+            <FitToWidth innerId="invoice-preview-container">
+              <InvoicePreview invoice={invoiceData} client={selectedClient} />
+            </FitToWidth>
           </div>
         </div>
       </div>

@@ -4,14 +4,22 @@ import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowLeft, Eye, EyeOff, Headset, MailCheck } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, Headset, MailCheck, Building2, Store, UserRound } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { TRIAL_DAYS, whatsappLink } from "@/lib/plans";
+import { ROLE_LABELS, TRIAL_DAYS, whatsappLink } from "@/lib/plans";
 import { Turnstile, TURNSTILE_SITE_KEY } from "@/components/auth/Turnstile";
 import { isDisposableEmail, isValidPhone } from "@/lib/auth-guards";
 import { Logo } from "@/components/ui/Logo";
 
 type Mode = "login" | "register" | "forgot";
+
+interface InviteInfo {
+  organization: string;
+  role: string;
+  store: string | null;
+  email: string;
+}
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function translateAuthError(message: string) {
   if (message.includes("Invalid login credentials")) return "Email ou mot de passe incorrect.";
@@ -43,6 +51,16 @@ function AuthContent() {
   const [captchaKey, setCaptchaKey] = useState(0);
   const [resendIn, setResendIn] = useState(0);
 
+  // Lien d'invitation : /login?invite=<jeton>
+  const rawInvite = params.get("invite") ?? "";
+  const inviteToken = UUID_RE.test(rawInvite) ? rawInvite : null;
+  const [invite, setInvite] = useState<InviteInfo | null>(null);
+  const [inviteState, setInviteState] = useState<"none" | "loading" | "ok" | "invalid">(
+    !rawInvite ? "none" : inviteToken ? "loading" : "invalid",
+  );
+  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
+  const [joining, setJoining] = useState(false);
+
   useEffect(() => {
     if (resendIn <= 0) return;
     const t = setTimeout(() => setResendIn((n) => n - 1), 1000);
@@ -61,11 +79,49 @@ function AuthContent() {
   };
 
   useEffect(() => {
-    if (params.get("tab") === "register") setMode("register");
+    if (params.get("tab") === "register" || rawInvite) setMode("register");
     supabase.auth.getSession().then(({ data }) => {
-      if (data.session) router.replace("/dashboard");
+      if (!data.session) return;
+      // Déjà connecté avec un lien d'invitation : on propose de rejoindre l'entreprise.
+      if (rawInvite) setSessionEmail(data.session.user.email ?? "");
+      else router.replace("/dashboard");
     });
-  }, [params, router]);
+  }, [params, router, rawInvite]);
+
+  useEffect(() => {
+    if (!inviteToken) return;
+    supabase.rpc("invite_info", { p_token: inviteToken }).then(({ data, error: err }) => {
+      if (err || !data) {
+        setInviteState("invalid");
+        return;
+      }
+      const info = data as InviteInfo;
+      setInvite(info);
+      setInviteState("ok");
+      setEmail((e) => e || info.email);
+    });
+  }, [inviteToken]);
+
+  /** Rejoint l'entreprise qui invite avec le compte connecté. */
+  const acceptInvite = async () => {
+    if (!inviteToken) return;
+    setJoining(true);
+    setError("");
+    const { error: err } = await supabase.rpc("accept_invite", { p_token: inviteToken });
+    setJoining(false);
+    if (err && !err.message.includes("déjà partie")) {
+      setError(err.message);
+      return false;
+    }
+    router.replace("/dashboard");
+    return true;
+  };
+
+  const useAnotherAccount = async () => {
+    await supabase.auth.signOut();
+    setSessionEmail(null);
+    setMode("register");
+  };
 
   const switchMode = (m: Mode) => {
     setMode(m);
@@ -92,7 +148,10 @@ function AuthContent() {
           email: email.trim(),
           password,
           options: {
-            data: { full_name: fullName.trim(), company_name: company.trim(), phone: phone.trim() },
+            data:
+              invite && inviteToken
+                ? { full_name: fullName.trim(), phone: phone.trim(), invite_token: inviteToken }
+                : { full_name: fullName.trim(), company_name: company.trim(), phone: phone.trim() },
             emailRedirectTo: `${window.location.origin}/dashboard`,
             captchaToken,
           },
@@ -106,7 +165,8 @@ function AuthContent() {
       } else if (mode === "login") {
         const { error: err } = await supabase.auth.signInWithPassword({ email: email.trim(), password, options: { captchaToken } });
         if (err) throw err;
-        router.replace("/dashboard");
+        if (invite && inviteToken) await acceptInvite();
+        else router.replace("/dashboard");
       } else {
         const { error: err } = await supabase.auth.resetPasswordForEmail(email.trim(), {
           redirectTo: `${window.location.origin}/reset-password`,
@@ -153,7 +213,47 @@ function AuthContent() {
             <span className="font-display text-2xl font-bold text-ink">WiFacture</span>
           </div>
 
-          {sent ? (
+          {inviteState === "ok" && invite && !sent && (
+            <div className="mb-6 rounded-2xl border border-sky-200 bg-sky-50 p-4">
+              <p className="text-xs font-medium text-sky-800">Vous êtes invité à rejoindre</p>
+              <p className="mt-1 flex items-center gap-2 font-display text-xl font-bold text-ink">
+                <Building2 className="h-5 w-5 shrink-0 text-sky-700" />
+                <span className="min-w-0 break-words">{invite.organization}</span>
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2 text-xs font-semibold text-ink">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1">
+                  <UserRound className="h-3.5 w-3.5 text-sky-700" /> {ROLE_LABELS[invite.role] ?? invite.role}
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1">
+                  <Store className="h-3.5 w-3.5 text-sky-700" /> {invite.store ?? "Toutes les boutiques"}
+                </span>
+              </div>
+            </div>
+          )}
+          {inviteState === "invalid" && !sent && (
+            <p className="mb-6 rounded-2xl bg-wax-light px-4 py-3 text-sm text-amber-900">
+              Ce lien d&apos;invitation n&apos;est plus valable (déjà utilisé ou annulé). Demandez un nouveau lien à la personne qui vous a invité.
+            </p>
+          )}
+
+          {sessionEmail !== null && inviteState === "ok" && invite ? (
+            <div className="space-y-3">
+              <p className="text-sm text-gray-600">
+                Vous êtes connecté avec <span className="font-semibold text-ink">{sessionEmail}</span>.
+              </p>
+              {error && <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700">{error}</p>}
+              <button
+                onClick={acceptInvite}
+                disabled={joining}
+                className="h-12 w-full rounded-xl bg-sky-600 text-base font-semibold text-white hover:bg-sky-700 disabled:opacity-60"
+              >
+                {joining ? "Patientez…" : `Rejoindre ${invite.organization}`}
+              </button>
+              <button onClick={useAnotherAccount} className="h-12 w-full rounded-xl border border-gray-200 text-sm font-semibold text-ink">
+                Utiliser un autre compte
+              </button>
+            </div>
+          ) : sent ? (
             <div className="rounded-2xl bg-sky-50 p-6 text-center">
               <MailCheck className="mx-auto h-10 w-10 text-sky-600" />
               <p className="mt-3 font-display text-lg font-bold text-ink">Vérifiez votre boîte mail</p>
@@ -179,13 +279,15 @@ function AuthContent() {
           ) : (
             <>
               <h1 className="font-display text-3xl font-bold text-ink">
-                {mode === "login" ? "Connexion" : mode === "register" ? "Créer votre compte" : "Mot de passe oublié"}
+{mode === "login" ? "Connexion" : mode === "register" ? (invite ? "Créer votre compte" : "Créer votre compte") : "Mot de passe oublié"}
               </h1>
               <p className="mt-1.5 text-sm text-gray-500">
                 {mode === "login"
                   ? "Heureux de vous revoir."
                   : mode === "register"
-                    ? `Gratuit, sans carte bancaire. ${TRIAL_DAYS} jours d'essai de toutes les fonctions.`
+                    ? invite
+                      ? `Votre compte sera rattaché à ${invite.organization}.`
+                      : `Gratuit, sans carte bancaire. ${TRIAL_DAYS} jours d'essai de toutes les fonctions.`
                     : "Indiquez votre email : vous recevrez un lien pour en choisir un nouveau."}
               </p>
 
@@ -198,10 +300,12 @@ function AuthContent() {
                       <span className="text-sm font-medium text-gray-700">Votre nom</span>
                       <input className={input} required autoComplete="name" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Aminata Fall" />
                     </label>
-                    <label className="block space-y-1.5">
-                      <span className="text-sm font-medium text-gray-700">Nom de votre commerce</span>
-                      <input className={input} required autoComplete="organization" value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Quincaillerie Fall & Fils" />
-                    </label>
+                    {!invite && (
+                      <label className="block space-y-1.5">
+                        <span className="text-sm font-medium text-gray-700">Nom de votre commerce</span>
+                        <input className={input} required autoComplete="organization" value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Quincaillerie Fall & Fils" />
+                      </label>
+                    )}
                     <label className="block space-y-1.5">
                       <span className="text-sm font-medium text-gray-700">Téléphone WhatsApp</span>
                       <input className={input} type="tel" required autoComplete="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+221 77 000 00 00" />
@@ -250,7 +354,13 @@ function AuthContent() {
                 <Turnstile key={`${mode}-${captchaKey}`} onToken={setCaptcha} />
 
                 <button type="submit" disabled={loading} className="h-12 w-full rounded-xl bg-sky-600 text-base font-semibold text-white hover:bg-sky-700 disabled:opacity-60">
-                  {loading ? "Patientez…" : mode === "login" ? "Se connecter" : mode === "register" ? "Créer mon compte" : "Recevoir le lien"}
+                  {loading
+                    ? "Patientez…"
+                    : mode === "login"
+                      ? invite ? `Se connecter et rejoindre` : "Se connecter"
+                      : mode === "register"
+                        ? invite ? `Rejoindre ${invite.organization}` : "Créer mon compte"
+                        : "Recevoir le lien"}
                 </button>
               </form>
 
@@ -258,7 +368,12 @@ function AuthContent() {
                 {mode === "login" ? (
                   <>Pas encore de compte ? <button onClick={() => switchMode("register")} className="font-semibold text-sky-700">Créer un compte</button></>
                 ) : (
-                  <>Déjà inscrit ? <button onClick={() => switchMode("login")} className="font-semibold text-sky-700">Se connecter</button></>
+                  <>
+                    {invite ? "Vous avez déjà un compte WiFacture ?" : "Déjà inscrit ?"}{" "}
+                    <button onClick={() => switchMode("login")} className="font-semibold text-sky-700">
+                      {invite ? "Connectez-vous pour rejoindre" : "Se connecter"}
+                    </button>
+                  </>
                 )}
               </p>
             </>

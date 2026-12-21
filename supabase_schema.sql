@@ -94,6 +94,10 @@ create table if not exists public.organization_invites (
 );
 create unique index if not exists organization_invites_org_email_idx
   on public.organization_invites(organization_id, lower(email));
+-- Lien d'invitation personnel (jeton secret) et boutique attribuée à l'invité.
+alter table public.organization_invites add column if not exists token uuid not null default gen_random_uuid();
+alter table public.organization_invites add column if not exists store_id uuid references public.stores(id) on delete set null;
+create unique index if not exists organization_invites_token_idx on public.organization_invites(token);
 
 create table if not exists public.profiles (
   id          uuid primary key,
@@ -279,6 +283,13 @@ alter table public.products add column if not exists cost_price numeric not null
 alter table public.products add column if not exists min_stock integer not null default 0;
 alter table public.products add column if not exists track_stock boolean not null default true;
 alter table public.products add column if not exists is_active boolean not null default true;
+-- Photos du produit (2 au maximum), pour le reconnaître d'un coup d'œil à la caisse.
+alter table public.products add column if not exists images text[] not null default '{}';
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'products_images_max') then
+    alter table public.products add constraint products_images_max check (cardinality(images) <= 2);
+  end if;
+end $$;
 
 -- Ventes de caisse (POS)
 create table if not exists public.sales (
@@ -441,6 +452,21 @@ drop trigger if exists products_store_check on public.products;
 create trigger products_store_check before insert or update of store_id on public.products
   for each row execute function public.check_product_store();
 
+-- Une invitation ne peut donner accès qu'à une boutique de l'entreprise qui invite.
+create or replace function public.check_invite_store()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.store_id is not null and not exists (
+    select 1 from stores where id = new.store_id and organization_id = new.organization_id
+  ) then
+    raise exception 'Boutique invalide pour cette invitation.';
+  end if;
+  return new;
+end $$;
+drop trigger if exists invites_store_check on public.organization_invites;
+create trigger invites_store_check before insert or update of store_id, organization_id on public.organization_invites
+  for each row execute function public.check_invite_store();
+
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 6 bis. ANTI-ABUS : un seul essai gratuit par téléphone et par adresse email
 --   Créer plusieurs emails ne donne pas plusieurs essais : le numéro WhatsApp et
@@ -502,19 +528,27 @@ declare
   v_email_key text;
   v_trial boolean;
   v_claimed integer;
+  v_token text := p_meta->>'invite_token';
 begin
   insert into profiles (id, email, full_name, phone)
   values (p_user, p_email, coalesce(p_meta->>'full_name', ''), p_meta->>'phone')
   on conflict (id) do update set email = excluded.email;
 
-  select * into v_inv from organization_invites
-   where lower(email) = lower(p_email) order by created_at limit 1;
+  -- 1) Lien d'invitation personnel : il fait foi, même si l'email saisi diffère.
+  if v_token ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    select * into v_inv from organization_invites where token = v_token::uuid;
+  end if;
+  -- 2) Sinon, une invitation enregistrée pour cet email.
+  if v_inv.id is null then
+    select * into v_inv from organization_invites
+     where lower(email) = lower(p_email) order by created_at limit 1;
+  end if;
 
-  if found then
-    -- Invité par une entreprise : il rejoint cet espace avec le rôle prévu.
+  if v_inv.id is not null then
+    -- Invité par une entreprise : il rejoint cet espace avec le rôle et la boutique prévus.
     delete from organization_invites where id = v_inv.id;
-    insert into organization_members (organization_id, user_id, role)
-    values (v_inv.organization_id, p_user, v_inv.role)
+    insert into organization_members (organization_id, user_id, role, store_id)
+    values (v_inv.organization_id, p_user, v_inv.role, v_inv.store_id)
     on conflict do nothing;
     v_org := v_inv.organization_id;
   else
@@ -806,8 +840,8 @@ begin
                   where lower(email) = lower((select email from auth.users where id = auth.uid())) loop
       begin
         delete from organization_invites where id = v_inv.id;
-        insert into organization_members (organization_id, user_id, role)
-        values (v_inv.organization_id, auth.uid(), v_inv.role)
+        insert into organization_members (organization_id, user_id, role, store_id)
+        values (v_inv.organization_id, auth.uid(), v_inv.role, v_inv.store_id)
         on conflict do nothing;
       exception when others then
         null; -- limite du forfait atteinte entre-temps : l'invitation est ignorée
@@ -918,6 +952,9 @@ begin
   if p_role not in ('admin','comptable','commercial','caissier','lecture') then raise exception 'Rôle invalide.'; end if;
   if exists (select 1 from organization_members where organization_id = v_org and user_id = p_user and role = 'owner') then
     raise exception 'Le rôle du propriétaire ne peut pas être modifié.';
+  end if;
+  if p_store is not null and not exists (select 1 from stores where id = p_store and organization_id = v_org) then
+    raise exception 'Boutique invalide.';
   end if;
   update organization_members set role = p_role, store_id = p_store
    where organization_id = v_org and user_id = p_user;
@@ -1307,6 +1344,8 @@ create table if not exists public.support_tickets (
   seen_at            timestamptz,
   admin_notified_at  timestamptz
 );
+-- Captures d'écran jointes (chemins dans le stockage privé « support »).
+alter table public.support_tickets add column if not exists attachments text[] not null default '{}';
 create index if not exists support_tickets_user_idx on public.support_tickets(user_id, created_at desc);
 create index if not exists support_tickets_status_idx on public.support_tickets(status, created_at desc);
 
@@ -1317,15 +1356,22 @@ create policy support_select on public.support_tickets for select to authenticat
 -- Aucune règle d'écriture : création et réponses passent par les fonctions ci-dessous.
 
 -- Nouvelle demande (l'email, le nom et l'entreprise viennent du compte connecté).
+drop function if exists public.support_create_ticket(text, text, text, text);
 create or replace function public.support_create_ticket(
-  p_category text, p_subject text, p_message text, p_page text default null
+  p_category text, p_subject text, p_message text, p_page text default null, p_attachments text[] default '{}'
 ) returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   v_subject text := trim(coalesce(p_subject, ''));
   v_message text := trim(coalesce(p_message, ''));
+  v_files text[] := coalesce(p_attachments, '{}');
   v_recent integer;
   v_t support_tickets%rowtype;
 begin
+  -- Captures : 3 au maximum, et uniquement dans le dossier de l'auteur.
+  if cardinality(v_files) > 3 then raise exception 'Trois captures d''écran au maximum.'; end if;
+  if exists (select 1 from unnest(v_files) f where f not like auth.uid()::text || '/%' or f like '%..%') then
+    raise exception 'Capture d''écran invalide.';
+  end if;
   if auth.uid() is null then raise exception 'Non connecté.'; end if;
   if coalesce(p_category, '') not in ('bug','question','idee') then raise exception 'Type de demande invalide.'; end if;
   if char_length(v_subject) < 3 then raise exception 'Le sujet est trop court.'; end if;
@@ -1337,9 +1383,9 @@ begin
    where user_id = auth.uid() and created_at > now() - interval '1 hour';
   if v_recent >= 5 then raise exception 'Vous avez envoyé beaucoup de demandes : réessayez dans une heure.'; end if;
 
-  insert into support_tickets (organization_id, user_id, email, full_name, category, subject, message, page)
+  insert into support_tickets (organization_id, user_id, email, full_name, category, subject, message, page, attachments)
   select public.current_org_id(), u.id, u.email, nullif(p.full_name, ''), p_category, v_subject, v_message,
-         left(nullif(trim(coalesce(p_page, '')), ''), 200)
+         left(nullif(trim(coalesce(p_page, '')), ''), 200), v_files
   from auth.users u left join profiles p on p.id = u.id
   where u.id = auth.uid()
   returning * into v_t;
@@ -1361,18 +1407,19 @@ returns integer language sql stable security definer set search_path = public as
 $$;
 
 -- Super admin : toutes les demandes, les plus urgentes d'abord.
+drop function if exists public.admin_list_tickets();
 create or replace function public.admin_list_tickets()
 returns table (
   id uuid, number bigint, organization_id uuid, organization_name text, email text, full_name text,
   category text, subject text, message text, page text, status text, admin_reply text,
-  created_at timestamptz, replied_at timestamptz, resolved_at timestamptz
+  created_at timestamptz, replied_at timestamptz, resolved_at timestamptz, attachments text[]
 ) language plpgsql stable security definer set search_path = public as $$
 begin
   if not public.is_super_admin() then raise exception 'Accès réservé au super administrateur.'; end if;
   return query
   select t.id, t.number, t.organization_id, o.name, t.email, t.full_name,
          t.category, t.subject, t.message, t.page, t.status, t.admin_reply,
-         t.created_at, t.replied_at, t.resolved_at
+         t.created_at, t.replied_at, t.resolved_at, t.attachments
   from support_tickets t left join organizations o on o.id = t.organization_id
   order by case t.status when 'ouvert' then 0 when 'en_cours' then 1 else 2 end, t.created_at desc
   limit 500;
@@ -1401,12 +1448,12 @@ begin
   return to_jsonb(v_t);
 end $$;
 
-revoke execute on function public.support_create_ticket(text, text, text, text) from public, anon;
+revoke execute on function public.support_create_ticket(text, text, text, text, text[]) from public, anon;
 revoke execute on function public.support_mark_seen() from public, anon;
 revoke execute on function public.support_unread_count() from public, anon;
 revoke execute on function public.admin_list_tickets() from public, anon;
 revoke execute on function public.admin_update_ticket(uuid, text, text) from public, anon;
-grant execute on function public.support_create_ticket(text, text, text, text) to authenticated;
+grant execute on function public.support_create_ticket(text, text, text, text, text[]) to authenticated;
 grant execute on function public.support_mark_seen() to authenticated;
 grant execute on function public.support_unread_count() to authenticated;
 grant execute on function public.admin_list_tickets() to authenticated;
@@ -1414,5 +1461,140 @@ grant execute on function public.admin_update_ticket(uuid, text, text) to authen
 revoke insert, update, delete on public.support_tickets from anon, authenticated;
 grant select on public.support_tickets to authenticated;
 grant select, update on public.support_tickets to service_role;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 14. INVITATIONS PAR LIEN
+--     L'invité ouvre /login?invite=<jeton> : il voit le nom de l'entreprise,
+--     son rôle et sa boutique, et rejoint cette entreprise (sans en créer une).
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- Ce que voit la personne invitée avant de créer son compte (jeton secret obligatoire).
+create or replace function public.invite_info(p_token uuid)
+returns jsonb language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'organization', o.name,
+    'role', i.role,
+    'store', s.name,
+    'email', i.email)
+  from organization_invites i
+  join organizations o on o.id = i.organization_id
+  left join stores s on s.id = i.store_id
+  where i.token = p_token
+$$;
+
+-- Une personne qui a déjà un compte rejoint l'entreprise depuis le lien.
+create or replace function public.accept_invite(p_token uuid)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare v_inv organization_invites%rowtype;
+begin
+  if auth.uid() is null then raise exception 'Connectez-vous pour accepter l''invitation.'; end if;
+  select * into v_inv from organization_invites where token = p_token;
+  if not found then raise exception 'Cette invitation n''existe plus : demandez un nouveau lien.'; end if;
+  if exists (select 1 from organization_members
+              where organization_id = v_inv.organization_id and user_id = auth.uid()) then
+    raise exception 'Vous faites déjà partie de cette entreprise.';
+  end if;
+  insert into organization_members (organization_id, user_id, role, store_id)
+  values (v_inv.organization_id, auth.uid(), v_inv.role, v_inv.store_id);
+  delete from organization_invites where id = v_inv.id;
+  update profiles set current_org_id = v_inv.organization_id where id = auth.uid();
+  return v_inv.organization_id;
+end $$;
+
+revoke execute on function public.invite_info(uuid) from public;
+grant execute on function public.invite_info(uuid) to anon, authenticated;
+revoke execute on function public.accept_invite(uuid) from public, anon;
+grant execute on function public.accept_invite(uuid) to authenticated;
+-- La caisse est réservée aux comptes connectés.
+revoke execute on function public.pos_checkout(uuid, text, jsonb) from public, anon;
+revoke execute on function public.pos_cancel_sale(uuid) from public, anon;
+grant execute on function public.pos_checkout(uuid, text, jsonb) to authenticated;
+grant execute on function public.pos_cancel_sale(uuid) to authenticated;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 15. PHOTOS DES PRODUITS ET CAPTURES D'ÉCRAN DU SUPPORT
+--   * products : photos publiques (affichées à la caisse), rangées par entreprise ;
+--     seuls les membres pouvant modifier le stock en ajoutent ou en suppriment.
+--   * support  : captures PRIVÉES, visibles par leur auteur et le super administrateur.
+-- ─────────────────────────────────────────────────────────────────────────────
+insert into storage.buckets (id, name, public) values ('products', 'products', true)
+on conflict (id) do nothing;
+insert into storage.buckets (id, name, public) values ('support', 'support', false)
+on conflict (id) do update set public = false;
+-- Images uniquement, 3 Mo au maximum (la caisse compresse les photos avant l'envoi).
+do $$ begin
+  if exists (select 1 from information_schema.columns
+             where table_schema = 'storage' and table_name = 'buckets' and column_name = 'file_size_limit') then
+    execute $q$update storage.buckets set file_size_limit = 3145728,
+             allowed_mime_types = array['image/jpeg','image/png','image/webp']
+             where id in ('products','support')$q$;
+  end if;
+end $$;
+
+drop policy if exists products_img_read on storage.objects;
+drop policy if exists products_img_write on storage.objects;
+drop policy if exists products_img_update on storage.objects;
+drop policy if exists products_img_delete on storage.objects;
+create policy products_img_read on storage.objects for select to anon, authenticated
+  using (bucket_id = 'products');
+create policy products_img_write on storage.objects for insert to authenticated
+  with check (bucket_id = 'products' and (storage.foldername(name))[1] = (select public.current_org_id())::text
+              and public.can_write((select public.current_org_id())));
+create policy products_img_update on storage.objects for update to authenticated
+  using (bucket_id = 'products' and (storage.foldername(name))[1] = (select public.current_org_id())::text
+         and public.can_write((select public.current_org_id())));
+create policy products_img_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'products' and (storage.foldername(name))[1] = (select public.current_org_id())::text
+         and public.can_write((select public.current_org_id())));
+
+drop policy if exists support_files_read on storage.objects;
+drop policy if exists support_files_write on storage.objects;
+create policy support_files_read on storage.objects for select to authenticated
+  using (bucket_id = 'support' and ((storage.foldername(name))[1] = auth.uid()::text or public.is_super_admin()));
+create policy support_files_write on storage.objects for insert to authenticated
+  with check (bucket_id = 'support' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 16. CAMPAGNES DU SUPER ADMINISTRATEUR (ex. inviter les comptes gratuits à passer au Premium)
+--     Une même entreprise ne reçoit pas la même campagne plus d'une fois par semaine.
+-- ─────────────────────────────────────────────────────────────────────────────
+create table if not exists public.campaign_sends (
+  id               uuid primary key default gen_random_uuid(),
+  organization_id  uuid not null references public.organizations(id) on delete cascade,
+  kind             text not null,
+  channel          text not null default 'email',
+  sent_at          timestamptz not null default now()
+);
+create index if not exists campaign_sends_org_idx on public.campaign_sends(organization_id, kind, sent_at desc);
+alter table public.campaign_sends enable row level security;  -- aucune règle : passe par la fonction ci-dessous
+
+-- Réserve l'envoi (true) si l'entreprise n'a pas reçu cette campagne depuis 7 jours.
+create or replace function public.admin_campaign_claim(p_org uuid, p_kind text, p_channel text default 'email')
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_super_admin() then raise exception 'Accès réservé au super administrateur.'; end if;
+  perform pg_advisory_xact_lock(hashtext(p_org::text || p_kind));
+  if exists (select 1 from campaign_sends where organization_id = p_org and kind = p_kind
+             and sent_at > now() - interval '7 days') then
+    return false;
+  end if;
+  insert into campaign_sends (organization_id, kind, channel) values (p_org, p_kind, p_channel);
+  return true;
+end $$;
+
+-- Dernière relance de chaque entreprise (affichée dans l'administration).
+create or replace function public.admin_campaign_last()
+returns table (organization_id uuid, kind text, sent_at timestamptz)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_super_admin() then raise exception 'Accès réservé au super administrateur.'; end if;
+  return query select distinct on (c.organization_id) c.organization_id, c.kind, c.sent_at
+               from campaign_sends c order by c.organization_id, c.sent_at desc;
+end $$;
+
+revoke execute on function public.admin_campaign_claim(uuid, text, text) from public, anon;
+revoke execute on function public.admin_campaign_last() from public, anon;
+grant execute on function public.admin_campaign_claim(uuid, text, text) to authenticated;
+grant execute on function public.admin_campaign_last() to authenticated;
 
 select 'WiFacture multi-entreprises OK' as resultat;

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Plus, Search, Minus, Pencil, Trash2, AlertTriangle, Store as StoreIcon } from "lucide-react";
+import { Plus, Search, Minus, Pencil, Trash2, AlertTriangle, Store as StoreIcon, Camera, ScanLine, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useOrg, friendlyError } from "@/lib/org-context";
 import { formatCurrency } from "@/lib/utils";
@@ -14,13 +14,20 @@ import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { EmptyState } from "@/components/ui/EmptyState";
 import type { Product } from "@/lib/types";
 import { useToast } from "@/components/ui/Toast";
+import { BarcodeScanner, useScannerInput } from "@/components/scan/BarcodeScanner";
+import { ProductThumb } from "@/components/pos/ProductThumb";
+import { compressImage, storagePathFromUrl } from "@/lib/images";
+
+/** Photo du formulaire : déjà en ligne (url) ou nouvelle, à envoyer (blob). */
+type Photo = { url?: string; blob?: Blob; preview: string };
+const MAX_PHOTOS = 2;
 
 
 const emptyForm = { name: "", category: "", sku: "", price: "", cost_price: "", stock: "", min_stock: "", track_stock: true };
 
 export default function InventoryPage() {
   const toast = useToast();
-  const { currentStore, canWrite, plan, usage, refresh } = useOrg();
+  const { currentStore, canWrite, plan, usage, refresh, org } = useOrg();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -32,6 +39,8 @@ export default function InventoryPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
+  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [scanFor, setScanFor] = useState<"sku" | "search" | null>(null);
 
   const load = useCallback(async () => {
     if (!currentStore) return;
@@ -64,9 +73,39 @@ export default function InventoryPage() {
   const lowCount = products.filter(isLow).length;
   const limitReached = plan?.max_products != null && usage.products >= plan.max_products;
 
+  // Douchette USB/Bluetooth : scanner un produit hors formulaire le retrouve dans la liste.
+  useScannerInput((code) => setSearch(code), !formOpen && !scanFor);
+
+  const resetPhotos = (list: Photo[]) => {
+    photos.forEach((p) => p.blob && URL.revokeObjectURL(p.preview));
+    setPhotos(list);
+  };
+  const addPhotos = async (files: FileList | null) => {
+    if (!files) return;
+    const room = MAX_PHOTOS - photos.length;
+    const picked = Array.from(files).slice(0, room);
+    for (const file of picked) {
+      try {
+        const blob = await compressImage(file);
+        setPhotos((list) => (list.length >= MAX_PHOTOS ? list : [...list, { blob, preview: URL.createObjectURL(blob) }]));
+      } catch (e) {
+        toast(e instanceof Error ? e.message : "Photo illisible", "error");
+      }
+    }
+    if (files.length > room) toast(`${MAX_PHOTOS} photos maximum par produit`, "error");
+  };
+  const removePhoto = (i: number) => {
+    setPhotos((list) => {
+      const p = list[i];
+      if (p?.blob) URL.revokeObjectURL(p.preview);
+      return list.filter((_, k) => k !== i);
+    });
+  };
+
   const openCreate = () => {
     setEditing(null);
     setForm(emptyForm);
+    resetPhotos([]);
     setError("");
     setFormOpen(true);
   };
@@ -82,6 +121,7 @@ export default function InventoryPage() {
       min_stock: p.min_stock ? String(p.min_stock) : "",
       track_stock: p.track_stock,
     });
+    resetPhotos((p.images ?? []).map((url) => ({ url, preview: url })));
     setError("");
     setFormOpen(true);
   };
@@ -91,9 +131,30 @@ export default function InventoryPage() {
     if (!currentStore) return;
     if (!form.name.trim()) return setError("Donnez un nom au produit.");
     if (!form.price || Number(form.price) < 0) return setError("Indiquez un prix de vente.");
+    if (!editing && photos.length === 0) return setError("Ajoutez au moins une photo : elle aide à reconnaître le produit à la caisse.");
+    if (!org) return;
     setSaving(true);
     setError("");
+
+    // 1. Envoi des nouvelles photos dans le dossier de l'entreprise.
+    const folder = `${org.id}/${editing?.id ?? crypto.randomUUID()}`;
+    const urls: string[] = [];
+    for (const [i, p] of photos.entries()) {
+      if (p.url) {
+        urls.push(p.url);
+        continue;
+      }
+      const path = `${folder}/${Date.now()}-${i}.jpg`;
+      const { error: upErr } = await supabase.storage.from("products").upload(path, p.blob!, { contentType: "image/jpeg", upsert: false });
+      if (upErr) {
+        setSaving(false);
+        return setError(`La photo n'a pas pu être envoyée : ${friendlyError(upErr.message)}. Vérifiez votre connexion puis réessayez.`);
+      }
+      urls.push(supabase.storage.from("products").getPublicUrl(path).data.publicUrl);
+    }
+
     const payload = {
+      images: urls,
       name: form.name.trim(),
       category: form.category.trim() || null,
       sku: form.sku.trim() || null,
@@ -109,6 +170,9 @@ export default function InventoryPage() {
       : await supabase.from("products").insert(payload);
     setSaving(false);
     if (err) return setError(friendlyError(err.message));
+    // 2. Photos retirées : on libère la place dans le stockage.
+    const removed = (editing?.images ?? []).filter((u) => !urls.includes(u)).map((u) => storagePathFromUrl(u, "products")).filter(Boolean) as string[];
+    if (removed.length) supabase.storage.from("products").remove(removed);
     setFormOpen(false);
     toast(editing ? `« ${payload.name} » modifié` : `« ${payload.name} » ajouté au stock`);
     await load();
@@ -128,8 +192,10 @@ export default function InventoryPage() {
   const confirmDelete = async () => {
     if (!deleteTarget) return;
     const { error: err } = await supabase.from("products").delete().eq("id", deleteTarget.id);
+    const gone = (deleteTarget.images ?? []).map((u) => storagePathFromUrl(u, "products")).filter(Boolean) as string[];
     setDeleteTarget(null);
     if (err) return toast(friendlyError(err.message), "error");
+    if (gone.length) supabase.storage.from("products").remove(gone);
     toast("Produit supprimé");
     await load();
     refresh();
@@ -175,9 +241,14 @@ export default function InventoryPage() {
       </div>
 
       <div className="flex flex-col gap-2 sm:flex-row">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-          <Input placeholder="Rechercher un produit ou un code" value={search} onChange={(e) => setSearch(e.target.value)} className="h-11 rounded-xl pl-9" />
+        <div className="flex gap-2 sm:flex-1">
+          <div className="relative min-w-0 flex-1">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+            <Input placeholder="Rechercher un produit ou un code" value={search} onChange={(e) => setSearch(e.target.value)} className="h-11 rounded-xl pl-9" />
+          </div>
+          <button onClick={() => setScanFor("search")} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-gray-200 bg-white text-ink" aria-label="Scanner un code-barres">
+            <ScanLine className="h-5 w-5" />
+          </button>
         </div>
         {categories.length > 0 && (
           <div className="flex gap-2 overflow-x-auto hide-scrollbar">
@@ -203,12 +274,16 @@ export default function InventoryPage() {
         <ul className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
           {filtered.map((p) => (
             <li key={p.id} className="rounded-2xl border border-gray-200 bg-white p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
+              <div className="flex items-start gap-3">
+                <ProductThumb name={p.name} src={p.images?.[0]} className="h-14 w-14 shrink-0 rounded-xl !text-base" />
+                <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold text-ink">{p.name}</p>
                   <p className="mt-0.5 truncate text-xs text-gray-500">
                     {[p.category, p.sku].filter(Boolean).join(" · ") || "Sans catégorie"}
                   </p>
+                  {!p.images?.length && canWrite && (
+                    <button onClick={() => openEdit(p)} className="mt-1 text-xs font-semibold text-sky-700 underline">Ajouter une photo</button>
+                  )}
                 </div>
                 <p className="shrink-0 font-display text-lg font-bold text-ink">{formatCurrency(p.price)}</p>
               </div>
@@ -246,6 +321,40 @@ export default function InventoryPage() {
       <Modal isOpen={formOpen} onClose={() => setFormOpen(false)} title={editing ? "Modifier le produit" : "Nouveau produit"}>
         <form onSubmit={save} className="space-y-4">
           {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+          <div className="space-y-1.5">
+            <p className="text-sm font-medium text-ink">
+              Photos du produit <span className="font-normal text-gray-400">({editing ? "1 ou 2" : "au moins 1, 2 maximum"})</span>
+            </p>
+            <div className="flex gap-2">
+              {photos.map((p, i) => (
+                <div key={p.preview} className="relative h-24 w-24 overflow-hidden rounded-xl border border-gray-200 bg-gray-50">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={p.preview} alt={`Photo ${i + 1}`} className="h-full w-full object-cover" />
+                  <button type="button" onClick={() => removePhoto(i)} className="absolute right-1 top-1 rounded-full bg-ink/70 p-1 text-white" aria-label={`Retirer la photo ${i + 1}`}>
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                  {i === 0 && <span className="absolute inset-x-0 bottom-0 bg-ink/60 py-0.5 text-center text-[10px] font-medium text-white">Principale</span>}
+                </div>
+              ))}
+              {photos.length < MAX_PHOTOS && (
+                <label className="flex h-24 w-24 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-gray-300 text-xs font-medium text-gray-600 hover:border-sky-400 hover:text-sky-700">
+                  <Camera className="h-6 w-6" />
+                  {photos.length ? "Autre photo" : "Ajouter"}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="sr-only"
+                    onChange={(e) => {
+                      addPhotos(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+            <p className="text-xs text-gray-500">Prenez le produit en photo ou choisissez-la dans la galerie. Elle s&apos;affiche dans la caisse.</p>
+          </div>
           <Field label="Nom du produit" id="name">
             <Input id="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Sac de riz 25 kg" autoFocus />
           </Field>
@@ -277,7 +386,12 @@ export default function InventoryPage() {
               <datalist id="categories">{categories.map((c) => <option key={c} value={c} />)}</datalist>
             </Field>
             <Field label="Code / référence" id="sku" hint="Facultatif">
-              <Input id="sku" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} />
+              <div className="flex gap-1.5">
+                <Input id="sku" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} className="min-w-0" placeholder="Code-barres" />
+                <button type="button" onClick={() => setScanFor("sku")} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-gray-200 text-ink" aria-label="Scanner le code-barres du produit">
+                  <ScanLine className="h-4 w-4" />
+                </button>
+              </div>
             </Field>
           </div>
           <Button type="submit" disabled={saving} className="h-12 w-full rounded-xl bg-sky-700 text-base hover:bg-sky-800">
@@ -285,6 +399,21 @@ export default function InventoryPage() {
           </Button>
         </form>
       </Modal>
+
+      {scanFor && (
+        <BarcodeScanner
+          title={scanFor === "sku" ? "Scanner le code-barres du produit" : "Retrouver un produit"}
+          onClose={() => setScanFor(null)}
+          onDetected={(code) => {
+            if (scanFor === "sku") {
+              const dup = products.find((p) => p.sku === code && p.id !== editing?.id);
+              if (dup) toast(`Ce code est déjà utilisé par « ${dup.name} »`, "error");
+              setForm((f) => ({ ...f, sku: code }));
+            } else setSearch(code);
+            setScanFor(null);
+          }}
+        />
+      )}
 
       <ConfirmModal
         isOpen={!!deleteTarget}

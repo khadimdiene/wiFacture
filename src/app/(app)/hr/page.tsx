@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { UserPlus, Trash2, Mail, Copy, Check } from "lucide-react";
+import { UserPlus, Trash2, Mail, Copy, Check, Store as StoreIcon, MessageCircle, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useOrg, friendlyError } from "@/lib/org-context";
 import { ROLE_LABELS } from "@/lib/plans";
@@ -22,6 +22,8 @@ interface Invite {
   id: string;
   email: string;
   role: string;
+  store_id: string | null;
+  token: string;
   created_at: string;
 }
 
@@ -29,10 +31,13 @@ const ROLE_HELP: Record<string, string> = {
   admin: "Tout gérer, sauf supprimer le propriétaire",
   comptable: "Factures, achats, rapports et comptabilité",
   commercial: "Ventes, devis, clients, caisse et stock",
-  caissier: "Caisse et stock d'une boutique",
+  caissier: "Caisse et stock de la boutique choisie",
   lecture: "Consulter sans rien modifier",
 };
 const ASSIGNABLE = ["admin", "comptable", "commercial", "caissier", "lecture"];
+const ALL_STORES = "";
+
+const selectClass = "h-11 w-full rounded-xl border border-gray-300 bg-white px-3 text-sm text-ink";
 
 export default function TeamPage() {
   const toast = useToast();
@@ -41,15 +46,22 @@ export default function TeamPage() {
   const [invites, setInvites] = useState<Invite[]>([]);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("caissier");
+  const [storeId, setStoreId] = useState<string>(ALL_STORES);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<Member | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [justCreated, setJustCreated] = useState<Invite | null>(null);
+
+  const multiStore = stores.length > 1;
+  const storeName = (id: string | null) => (id ? stores.find((s) => s.id === id)?.name ?? "Boutique supprimée" : null);
 
   const load = useCallback(async () => {
     const [{ data: m }, { data: i }] = await Promise.all([
       supabase.rpc("org_members"),
-      isAdmin ? supabase.from("organization_invites").select("id, email, role, created_at").order("created_at") : Promise.resolve({ data: [] }),
+      isAdmin
+        ? supabase.from("organization_invites").select("id, email, role, store_id, token, created_at").order("created_at")
+        : Promise.resolve({ data: [] }),
     ]);
     setMembers((m ?? []) as Member[]);
     setInvites((i ?? []) as Invite[]);
@@ -62,23 +74,62 @@ export default function TeamPage() {
   const seats = members.length + invites.length;
   const full = plan?.max_users != null && seats >= plan.max_users;
 
+  const inviteLink = (inv: Invite) => (typeof window !== "undefined" ? `${window.location.origin}/login?invite=${inv.token}` : "");
+  const inviteMessage = (inv: Invite) => {
+    const store = storeName(inv.store_id);
+    return (
+      `Bonjour, ${org?.name ?? "notre entreprise"} vous invite sur WiFacture comme ${ROLE_LABELS[inv.role]?.toLowerCase() ?? inv.role}` +
+      `${store ? ` (boutique ${store})` : ""}. Créez votre compte avec ce lien : ${inviteLink(inv)}`
+    );
+  };
+
+  const copyLink = async (inv: Invite) => {
+    try {
+      await navigator.clipboard.writeText(inviteLink(inv));
+      setCopiedId(inv.id);
+      setTimeout(() => setCopiedId(null), 2000);
+      toast("Lien copié");
+    } catch {
+      toast("Copie impossible : appuyez longuement sur le lien pour le copier.", "error");
+    }
+  };
+
+  const shareWhatsApp = (inv: Invite) => {
+    window.open(`https://wa.me/?text=${encodeURIComponent(inviteMessage(inv))}`, "_blank", "noopener,noreferrer");
+  };
+
   const invite = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!org || !email.trim()) return;
+    // Un caissier travaille dans une boutique précise.
+    if (role === "caissier" && multiStore && !storeId) {
+      setError("Choisissez la boutique dans laquelle ce caissier va encaisser.");
+      return;
+    }
     setBusy(true);
     setError("");
-    const { error: err } = await supabase.from("organization_invites").insert({ organization_id: org.id, email: email.trim().toLowerCase(), role, invited_by: userId });
+    const chosenStore = multiStore ? storeId || null : role === "caissier" ? stores[0]?.id ?? null : null;
+    const { data, error: err } = await supabase
+      .from("organization_invites")
+      .insert({ organization_id: org.id, email: email.trim().toLowerCase(), role, store_id: chosenStore, invited_by: userId })
+      .select("id, email, role, store_id, token, created_at")
+      .single();
     setBusy(false);
-    if (err) return setError(friendlyError(err.message));
-    toast(`Invitation enregistrée pour ${email.trim().toLowerCase()}`);
+    if (err) {
+      if (err.message.includes("organization_invites_org_email_idx") || err.code === "23505")
+        return setError("Cette personne a déjà une invitation en attente : copiez son lien ci-dessus.");
+      return setError(friendlyError(err.message));
+    }
+    setJustCreated(data as Invite);
+    toast("Invitation créée : envoyez-lui le lien");
     setEmail("");
     load();
   };
 
-  const changeRole = async (m: Member, newRole: string, storeId: string | null = m.store_id) => {
-    const { error: err } = await supabase.rpc("org_update_member", { p_user: m.user_id, p_role: newRole, p_store: newRole === "caissier" ? storeId : null });
+  const changeMember = async (m: Member, newRole: string, newStore: string | null) => {
+    const { error: err } = await supabase.rpc("org_update_member", { p_user: m.user_id, p_role: newRole, p_store: newStore });
     if (err) return toast(friendlyError(err.message), "error");
-    toast("Rôle mis à jour");
+    toast("Accès mis à jour");
     load();
   };
 
@@ -93,11 +144,19 @@ export default function TeamPage() {
   };
 
   const cancelInvite = async (id: string) => {
-    await supabase.from("organization_invites").delete().eq("id", id);
+    const { error: err } = await supabase.from("organization_invites").delete().eq("id", id);
+    if (err) return toast(friendlyError(err.message), "error");
+    if (justCreated?.id === id) setJustCreated(null);
+    toast("Invitation annulée");
     load();
   };
 
-  const signupLink = typeof window !== "undefined" ? `${window.location.origin}/login?tab=register` : "";
+  const onRoleChange = (r: string) => {
+    setRole(r);
+    setError("");
+    // Caissier : boutique obligatoire. Autres rôles : toutes les boutiques par défaut.
+    if (r === "caissier" && multiStore && !storeId) setStoreId(stores[0]?.id ?? ALL_STORES);
+  };
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -110,64 +169,112 @@ export default function TeamPage() {
       </div>
 
       <ul className="divide-y divide-gray-100 rounded-2xl border border-gray-200 bg-white">
-        {members.map((m) => (
-          <li key={m.user_id} className="flex flex-wrap items-center gap-3 px-4 py-3.5">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-sky-100 font-semibold text-sky-800">
-              {(m.full_name || m.email).charAt(0).toUpperCase()}
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-semibold text-ink">
-                {m.full_name || m.email} {m.user_id === userId && <span className="text-xs font-normal text-gray-500">(vous)</span>}
-              </p>
-              <p className="truncate text-xs text-gray-500">{m.email}</p>
-            </div>
-            {isAdmin && m.role !== "owner" && m.user_id !== userId ? (
-              <div className="flex w-full items-center gap-2 sm:w-auto">
-                <select
-                  value={m.role}
-                  onChange={(e) => changeRole(m, e.target.value, m.store_id ?? stores[0]?.id ?? null)}
-                  className="h-9 flex-1 rounded-lg border border-gray-200 bg-white px-2 text-sm sm:flex-none"
-                  aria-label={`Rôle de ${m.email}`}
-                >
-                  {ASSIGNABLE.map((r) => (
-                    <option key={r} value={r}>{ROLE_LABELS[r]}</option>
-                  ))}
-                </select>
-                {m.role === "caissier" && stores.length > 1 && (
-                  <select
-                    value={m.store_id ?? ""}
-                    onChange={(e) => changeRole(m, "caissier", e.target.value || null)}
-                    className="h-9 flex-1 rounded-lg border border-gray-200 bg-white px-2 text-sm sm:flex-none"
-                    aria-label="Boutique du caissier"
-                  >
-                    <option value="">Toutes les boutiques</option>
-                    {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                  </select>
-                )}
-                <button onClick={() => setRemoveTarget(m)} className="rounded-lg p-2 text-red-500 hover:bg-red-50" aria-label={`Retirer ${m.email}`}>
-                  <Trash2 className="h-4 w-4" />
-                </button>
+        {members.map((m) => {
+          const editable = isAdmin && m.role !== "owner" && m.user_id !== userId;
+          return (
+            <li key={m.user_id} className="flex flex-wrap items-center gap-3 px-4 py-3.5">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-sky-100 font-semibold text-sky-800">
+                {(m.full_name || m.email).charAt(0).toUpperCase()}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold text-ink">
+                  {m.full_name || m.email} {m.user_id === userId && <span className="text-xs font-normal text-gray-500">(vous)</span>}
+                </p>
+                <p className="truncate text-xs text-gray-500">
+                  {m.email}
+                  {!editable && m.store_id && storeName(m.store_id) ? ` · ${storeName(m.store_id)}` : ""}
+                </p>
               </div>
-            ) : (
-              <span className="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">{ROLE_LABELS[m.role] ?? m.role}</span>
-            )}
-          </li>
-        ))}
+              {editable ? (
+                <div className="grid w-full grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-center gap-2 sm:flex sm:w-auto">
+                  <select
+                    value={m.role}
+                    onChange={(e) => changeMember(m, e.target.value, m.store_id)}
+                    className="h-9 min-w-0 rounded-lg border border-gray-200 bg-white px-2 text-sm"
+                    aria-label={`Rôle de ${m.email}`}
+                  >
+                    {ASSIGNABLE.map((r) => (
+                      <option key={r} value={r}>{ROLE_LABELS[r]}</option>
+                    ))}
+                  </select>
+                  {multiStore ? (
+                    <select
+                      value={m.store_id ?? ALL_STORES}
+                      onChange={(e) => changeMember(m, m.role, e.target.value || null)}
+                      className="h-9 min-w-0 rounded-lg border border-gray-200 bg-white px-2 text-sm"
+                      aria-label={`Boutique de ${m.email}`}
+                    >
+                      <option value={ALL_STORES}>Toutes les boutiques</option>
+                      {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    </select>
+                  ) : (
+                    <span />
+                  )}
+                  <button onClick={() => setRemoveTarget(m)} className="rounded-lg p-2 text-red-500 hover:bg-red-50" aria-label={`Retirer ${m.email}`}>
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <span className="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">{ROLE_LABELS[m.role] ?? m.role}</span>
+              )}
+            </li>
+          );
+        })}
         {invites.map((i) => (
-          <li key={i.id} className="flex items-center gap-3 px-4 py-3.5">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-wax-light text-amber-800">
-              <Mail className="h-4 w-4" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-semibold text-ink">{i.email}</p>
-              <p className="text-xs text-gray-500">Invitation en attente · {ROLE_LABELS[i.role]}</p>
+          <li key={i.id} className="space-y-3 px-4 py-3.5">
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-wax-light text-amber-800">
+                <Mail className="h-4 w-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold text-ink">{i.email}</p>
+                <p className="truncate text-xs text-gray-500">
+                  En attente · {ROLE_LABELS[i.role]} · {storeName(i.store_id) ?? "Toutes les boutiques"}
+                </p>
+              </div>
+              <button onClick={() => cancelInvite(i.id)} className="rounded-lg p-2 text-gray-400 hover:bg-red-50 hover:text-red-600" aria-label={`Annuler l'invitation de ${i.email}`}>
+                <X className="h-4 w-4" />
+              </button>
             </div>
-            <button onClick={() => cancelInvite(i.id)} className="text-xs font-medium text-red-600 hover:underline">
-              Annuler
-            </button>
+            <div className="grid grid-cols-2 gap-2 sm:ml-[3.25rem] sm:flex">
+              <button
+                type="button"
+                onClick={() => copyLink(i)}
+                className="flex h-9 items-center justify-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 text-xs font-semibold text-ink hover:bg-gray-50"
+              >
+                {copiedId === i.id ? <Check className="h-4 w-4 text-cash" /> : <Copy className="h-4 w-4" />}
+                {copiedId === i.id ? "Copié" : "Copier le lien"}
+              </button>
+              <button
+                type="button"
+                onClick={() => shareWhatsApp(i)}
+                className="flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-3 text-xs font-semibold text-white hover:bg-[#1ebe5b]"
+              >
+                <MessageCircle className="h-4 w-4" /> WhatsApp
+              </button>
+            </div>
           </li>
         ))}
       </ul>
+
+      {isAdmin && justCreated && invites.some((i) => i.id === justCreated.id) && (
+        <div className="fade-in rounded-2xl border border-cash/30 bg-emerald-50 p-4">
+          <p className="font-semibold text-ink">Invitation prête pour {justCreated.email}</p>
+          <p className="mt-1 text-sm text-gray-600">
+            Envoyez-lui ce lien : en créant son compte, il rejoindra {org?.name} comme {ROLE_LABELS[justCreated.role]?.toLowerCase()}
+            {storeName(justCreated.store_id) ? ` de la boutique ${storeName(justCreated.store_id)}` : ""}. Le lien ne sert qu&apos;une fois.
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <Button type="button" onClick={() => copyLink(justCreated)} className="h-11 rounded-xl border border-gray-200 bg-white text-ink hover:bg-gray-50">
+              {copiedId === justCreated.id ? <Check className="mr-1.5 h-4 w-4 text-cash" /> : <Copy className="mr-1.5 h-4 w-4" />}
+              {copiedId === justCreated.id ? "Copié" : "Copier"}
+            </Button>
+            <Button type="button" onClick={() => shareWhatsApp(justCreated)} className="h-11 rounded-xl bg-[#25D366] text-white hover:bg-[#1ebe5b]">
+              <MessageCircle className="mr-1.5 h-4 w-4" /> WhatsApp
+            </Button>
+          </div>
+        </div>
+      )}
 
       {isAdmin && (
         <form onSubmit={invite} className="space-y-4 rounded-2xl border border-gray-200 bg-white p-5">
@@ -181,34 +288,46 @@ export default function TeamPage() {
             </p>
           ) : (
             <>
-              <div className="grid gap-3 sm:grid-cols-[1fr_200px]">
-                <Input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@exemple.com" className="h-11 rounded-xl" aria-label="Email" />
-                <select value={role} onChange={(e) => setRole(e.target.value)} className="h-11 rounded-xl border border-gray-300 bg-white px-3 text-sm" aria-label="Rôle">
-                  {ASSIGNABLE.map((r) => (
-                    <option key={r} value={r}>{ROLE_LABELS[r]}</option>
-                  ))}
-                </select>
+              <label className="block space-y-1.5">
+                <span className="text-sm font-medium text-gray-700">Email du collaborateur</span>
+                <Input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@exemple.com" className="h-11 rounded-xl text-base" />
+              </label>
+              <div className={`grid gap-3 ${multiStore ? "sm:grid-cols-2" : ""}`}>
+                <label className="block space-y-1.5">
+                  <span className="text-sm font-medium text-gray-700">Rôle</span>
+                  <select value={role} onChange={(e) => onRoleChange(e.target.value)} className={selectClass}>
+                    {ASSIGNABLE.map((r) => (
+                      <option key={r} value={r}>{ROLE_LABELS[r]}</option>
+                    ))}
+                  </select>
+                </label>
+                {multiStore && (
+                  <label className="block space-y-1.5">
+                    <span className="flex items-center gap-1.5 text-sm font-medium text-gray-700">
+                      <StoreIcon className="h-4 w-4 text-gray-400" /> Boutique
+                    </span>
+                    <select value={storeId} onChange={(e) => { setStoreId(e.target.value); setError(""); }} className={selectClass}>
+                      {role === "caissier" ? (
+                        <option value={ALL_STORES} disabled>Choisir la boutique…</option>
+                      ) : (
+                        <option value={ALL_STORES}>Toutes les boutiques</option>
+                      )}
+                      {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    </select>
+                  </label>
+                )}
               </div>
-              <p className="text-xs text-gray-500">{ROLE_HELP[role]}</p>
+              <p className="text-xs text-gray-500">
+                {ROLE_HELP[role]}
+                {multiStore && storeId ? ` · Il ne verra que la boutique ${storeName(storeId)}.` : ""}
+              </p>
               {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
               <Button type="submit" disabled={busy} className="h-11 w-full rounded-xl bg-sky-600 hover:bg-sky-700 sm:w-auto">
-                {busy ? "Envoi…" : "Inviter"}
+                {busy ? "Création…" : "Créer le lien d'invitation"}
               </Button>
-              <div className="rounded-xl bg-gray-50 p-3 text-sm text-gray-600">
-                Envoyez-lui ensuite ce lien pour créer son compte avec cet email : il rejoindra directement votre entreprise.
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(signupLink);
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 2000);
-                  }}
-                  className="mt-2 flex w-full items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-left text-xs text-ink"
-                >
-                  <span className="truncate">{signupLink}</span>
-                  {copied ? <Check className="h-4 w-4 shrink-0 text-cash" /> : <Copy className="h-4 w-4 shrink-0" />}
-                </button>
-              </div>
+              <p className="text-xs text-gray-500">
+                Chaque invitation a son propre lien. En l&apos;ouvrant, la personne voit le nom de votre entreprise et rejoint votre équipe, sans créer de nouvelle entreprise.
+              </p>
             </>
           )}
         </form>

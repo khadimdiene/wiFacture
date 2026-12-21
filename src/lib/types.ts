@@ -45,4 +45,5 @@ export interface Product {
   min_stock: number;
   track_stock: boolean;
   is_active: boolean;
+  images?: string[];
 }

@@ -1,12 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Plus, Search, LifeBuoy, ChevronDown, Bug, HelpCircle, Lightbulb, MessageCircle } from "lucide-react";
+import { Plus, Search, LifeBuoy, ChevronDown, Bug, HelpCircle, Lightbulb, MessageCircle, ImagePlus, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useOrg, friendlyError } from "@/lib/org-context";
 import { whatsappLink } from "@/lib/plans";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
+import { Attachments } from "@/components/support/Attachments";
+import { compressImage } from "@/lib/images";
+
+const MAX_SHOTS = 3;
 import {
   CATEGORY_LABEL,
   STATUS_LABEL,
@@ -36,7 +40,7 @@ export default function SupportPage() {
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from("support_tickets")
-      .select("id, number, category, subject, message, page, status, admin_reply, created_at, replied_at, resolved_at, seen_at")
+      .select("id, number, category, subject, message, page, status, admin_reply, created_at, replied_at, resolved_at, seen_at, attachments")
       .eq("user_id", userId)
       .order("created_at", { ascending: false });
     if (error) {
@@ -172,6 +176,7 @@ export default function SupportPage() {
                     <div>
                       <p className="text-xs font-semibold text-gray-500">Votre message</p>
                       <p className="mt-1 whitespace-pre-wrap text-sm text-ink">{t.message}</p>
+                      <div className="mt-2"><Attachments paths={t.attachments} /></div>
                     </div>
                     {t.admin_reply ? (
                       <div className="rounded-xl bg-sky-50 p-3.5">
@@ -217,6 +222,8 @@ export default function SupportPage() {
 }
 
 function NewTicketModal({ isOpen, onClose, onCreated }: { isOpen: boolean; onClose: () => void; onCreated: (t: Ticket) => void }) {
+  const { userId } = useOrg();
+  const [shots, setShots] = useState<{ blob: Blob; preview: string }[]>([]);
   const [category, setCategory] = useState<TicketCategory>("bug");
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
@@ -228,14 +235,24 @@ function NewTicketModal({ isOpen, onClose, onCreated }: { isOpen: boolean; onClo
     setSending(true);
     setError("");
     const device = typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 160) : null;
-    const { data, error: err } = await supabase.rpc("support_create_ticket", {
-      p_category: category,
-      p_subject: subject,
-      p_message: message,
-      p_page: device,
-    });
+    // Les captures vont dans un dossier privé à votre nom : seuls vous et l'équipe WiFacture les voient.
+    const paths: string[] = [];
+    for (const s of shots) {
+      const path = `${userId}/${crypto.randomUUID()}.jpg`;
+      const { error: upErr } = await supabase.storage.from("support").upload(path, s.blob, { contentType: "image/jpeg" });
+      if (upErr) {
+        setSending(false);
+        return setError(`La capture n'a pas pu être envoyée : ${friendlyError(upErr.message)}. Réessayez ou retirez-la.`);
+      }
+      paths.push(path);
+    }
+    const args: Record<string, unknown> = { p_category: category, p_subject: subject, p_message: message, p_page: device };
+    if (paths.length) args.p_attachments = paths;
+    const { data, error: err } = await supabase.rpc("support_create_ticket", args);
     setSending(false);
     if (err) return setError(friendlyError(err.message));
+    shots.forEach((s) => URL.revokeObjectURL(s.preview));
+    setShots([]);
     setSubject("");
     setMessage("");
     setCategory("bug");
@@ -294,6 +311,60 @@ function NewTicketModal({ isOpen, onClose, onCreated }: { isOpen: boolean; onClo
           />
         </label>
 
+        <div className="space-y-2">
+          <p className="text-sm font-semibold text-ink">
+            Captures d&apos;écran <span className="font-normal text-gray-400">({category === "bug" ? "très utile" : "facultatif"}, {MAX_SHOTS} maximum)</span>
+          </p>
+          {category === "bug" && (
+            <p className="rounded-xl bg-wax-light px-3.5 py-2.5 text-xs leading-relaxed text-amber-900">
+              Faites une capture de l&apos;écran où le problème apparaît, puis joignez-la ici. Sur Android : bouton marche + volume bas.
+              Sur iPhone : bouton latéral + volume haut. Sur ordinateur : touche Impr. écran ou Windows + Maj + S.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {shots.map((s, i) => (
+              <div key={s.preview} className="relative h-20 w-20 overflow-hidden rounded-lg border border-gray-200">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={s.preview} alt={`Capture ${i + 1}`} className="h-full w-full object-cover" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    URL.revokeObjectURL(s.preview);
+                    setShots((l) => l.filter((x) => x !== s));
+                  }}
+                  className="absolute right-1 top-1 rounded-full bg-ink/70 p-1 text-white"
+                  aria-label={`Retirer la capture ${i + 1}`}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+            {shots.length < MAX_SHOTS && (
+              <label className="flex h-20 w-20 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-gray-300 text-[11px] font-medium text-gray-600 hover:border-sky-400">
+                <ImagePlus className="h-5 w-5" /> Joindre
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="sr-only"
+                  onChange={async (e) => {
+                    const files = Array.from(e.target.files ?? []).slice(0, MAX_SHOTS - shots.length);
+                    e.target.value = "";
+                    for (const f of files) {
+                      try {
+                        const blob = await compressImage(f, 1600, 0.85);
+                        setShots((l) => (l.length >= MAX_SHOTS ? l : [...l, { blob, preview: URL.createObjectURL(blob) }]));
+                      } catch (er) {
+                        setError(er instanceof Error ? er.message : "Image illisible");
+                      }
+                    }
+                  }}
+                />
+              </label>
+            )}
+          </div>
+        </div>
+
         {error && <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700">{error}</p>}
 
         <button
@@ -301,7 +372,7 @@ function NewTicketModal({ isOpen, onClose, onCreated }: { isOpen: boolean; onClo
           disabled={sending}
           className="h-12 w-full rounded-xl bg-sky-600 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-60"
         >
-          {sending ? "Envoi…" : "Envoyer la demande"}
+          {sending ? (shots.length ? "Envoi des captures…" : "Envoi…") : "Envoyer la demande"}
         </button>
       </form>
     </Modal>

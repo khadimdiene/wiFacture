@@ -4,10 +4,12 @@ import { useEffect, useState } from "react";
 import { InvoiceTable } from "@/components/invoices/InvoiceTable";
 import { ArrowLeft, UserCircle } from "lucide-react";
 import Link from "next/link";
-import { notFound, useRouter } from "next/navigation";
+import { notFound, useRouter, useParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
-export default function ContactDetailPage({ params }: { params: { id: string } }) {
+export default function ContactDetailPage() {
+  // Next.js 16 : les paramètres de route se lisent avec useParams() dans un composant client.
+  const params = useParams<{ id: string }>();
   const [contact, setContact] = useState<any>(null);
   const [clientInvoices, setClientInvoices] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);

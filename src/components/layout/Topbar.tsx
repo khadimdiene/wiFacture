@@ -1,7 +1,7 @@
 "use client";
 
-import { usePathname } from "next/navigation";
-import { Store as StoreIcon, Building2, ChevronDown } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { Store as StoreIcon, Building2, ChevronDown, ArrowLeft } from "lucide-react";
 import { useOrg } from "@/lib/org-context";
 import { titleForPath } from "./nav";
 import { PlanBadge } from "./PlanBadge";
@@ -54,15 +54,36 @@ export function OrgSwitcher() {
   );
 }
 
+/** Retour : indispensable dans l'application installée, qui n'a pas de bouton « précédent ». */
+function BackButton() {
+  const router = useRouter();
+  const back = () => {
+    if (window.history.length > 1) router.back();
+    else router.push("/dashboard");
+  };
+  return (
+    <button
+      onClick={back}
+      className="-ml-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-ink hover:bg-gray-100 active:bg-gray-200"
+      aria-label="Retour"
+      title="Retour"
+    >
+      <ArrowLeft className="h-5 w-5" />
+    </button>
+  );
+}
+
 export function Topbar() {
   const pathname = usePathname();
+  const showBack = pathname !== "/dashboard";
   const { org } = useOrg();
   const title = titleForPath(pathname);
 
   return (
     <header className="sticky top-0 z-30 border-b border-gray-200 bg-white/95 backdrop-blur">
       {/* Téléphone */}
-      <div className="flex h-14 items-center gap-3 px-4 md:hidden">
+      <div className="flex h-14 items-center gap-2 px-4 md:hidden">
+        {showBack && <BackButton />}
         <div className="min-w-0 flex-1">
           <p className="truncate font-display text-[17px] font-bold leading-tight text-ink">{title}</p>
           <p className="truncate text-xs text-gray-500">{org?.name}</p>
@@ -72,6 +93,7 @@ export function Topbar() {
 
       {/* Ordinateur */}
       <div className="hidden h-16 items-center gap-4 px-6 md:flex lg:px-8">
+        {showBack && <BackButton />}
         <h1 className="font-display text-xl font-bold text-ink">{title}</h1>
         <div className="ml-auto flex items-center gap-3">
           <OrgSwitcher />

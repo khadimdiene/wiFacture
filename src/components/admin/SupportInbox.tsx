@@ -5,6 +5,7 @@ import { ChevronDown, Bug, HelpCircle, Lightbulb, Mail, Building2 } from "lucide
 import { supabase } from "@/lib/supabase";
 import { friendlyError } from "@/lib/org-context";
 import { useToast } from "@/components/ui/Toast";
+import { Attachments } from "@/components/support/Attachments";
 import { CATEGORY_LABEL, STATUS_LABEL, STATUS_STYLE, notifySupport, type TicketCategory, type TicketStatus } from "@/lib/support";
 
 export interface AdminTicket {
@@ -23,6 +24,7 @@ export interface AdminTicket {
   created_at: string;
   replied_at: string | null;
   resolved_at: string | null;
+  attachments?: string[];
 }
 
 const ICON = { bug: Bug, question: HelpCircle, idee: Lightbulb } as const;
@@ -102,6 +104,7 @@ function TicketRow({ t, expanded, onToggle, onChange }: { t: AdminTicket; expand
           <span className="block truncate font-semibold text-ink">{t.subject}</span>
           <span className="block truncate text-xs text-gray-500">
             #{t.number} · {t.full_name || t.email} · {fmt(t.created_at)}
+            {t.attachments?.length ? ` · ${t.attachments.length} capture(s)` : ""}
           </span>
         </span>
         <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_STYLE[t.status]}`}>{STATUS_LABEL[t.status]}</span>
@@ -121,6 +124,7 @@ function TicketRow({ t, expanded, onToggle, onChange }: { t: AdminTicket; expand
             )}
           </div>
           <p className="whitespace-pre-wrap text-sm text-ink">{t.message}</p>
+          <Attachments paths={t.attachments} />
           {t.page && <p className="truncate text-[11px] text-gray-400" title={t.page}>Appareil : {t.page}</p>}
 
           <label className="block">

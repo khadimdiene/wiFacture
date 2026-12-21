@@ -18,6 +18,7 @@ export interface Ticket {
   replied_at: string | null;
   resolved_at: string | null;
   seen_at: string | null;
+  attachments?: string[];
 }
 
 export const CATEGORY_LABEL: Record<TicketCategory, string> = {

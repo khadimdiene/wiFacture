@@ -1,35 +1,44 @@
 "use client";
 
-import { InvoicePreview } from "@/components/invoices/InvoicePreview";
-import { Button } from "@/components/ui/Button";
-import { ArrowLeft, Edit2, Trash2, Send, Download, Archive, CheckCircle, Clock, Share2 } from "lucide-react";
+import { FitToWidth, InvoicePreview } from "@/components/invoices/InvoicePreview";
+import { Edit2, Trash2, Send, Download, CheckCircle, Clock, Share2, Printer, MessageCircle, Mail, X } from "lucide-react";
 import Link from "next/link";
-import { notFound, useRouter } from "next/navigation";
+import { useRouter, useParams } from "next/navigation";
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
 import { useToast } from "@/components/ui/Toast";
+import { useOrg, friendlyError } from "@/lib/org-context";
+import { formatCurrency } from "@/lib/utils";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import type { Client, Invoice } from "@/lib/types";
+import { printHtml } from "@/lib/print";
+import { nativeShare, whatsappShareUrl, emailShareUrl, downloadBlob, canNativeShare } from "@/lib/share";
 
-export default function InvoiceDetailPage({ params }: { params: { id: string } }) {
+type InvoiceView = Invoice & { documentType: string };
+const PREVIEW_ID = "invoice-preview-container";
+
+export default function InvoiceDetailPage() {
+  // Next.js 16 : les paramètres de route se lisent avec useParams() dans un composant client.
+  const params = useParams<{ id: string }>();
   const toast = useToast();
   const router = useRouter();
-  
-  const [invoice, setInvoice] = useState<any>(null);
+  const { org, canWrite } = useOrg();
+
+  const [invoice, setInvoice] = useState<InvoiceView | null>(null);
+  const [client, setClient] = useState<Client | null>(null);
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<"" | "pdf" | "share">("");
+  const [shareOpen, setShareOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     const fetchInvoice = async () => {
-      const { data, error } = await supabase
-        .from("invoices")
-        .select("*")
-        .eq("id", params.id)
-        .single();
-      
+      const { data, error } = await supabase.from("invoices").select("*").eq("id", params.id).maybeSingle();
       if (error || !data) {
         setLoading(false);
         return;
       }
-      
-      const formattedInvoice = {
+      setInvoice({
         id: data.id,
         reference: data.reference,
         clientId: data.client_id ?? "",
@@ -43,9 +52,12 @@ export default function InvoiceDetailPage({ params }: { params: { id: string } }
         dueDate: data.due_date ?? data.date,
         invoiceNumber: data.invoice_number ?? null,
         items: Array.isArray(data.items) ? data.items : [],
-      };
-      
-      setInvoice(formattedInvoice);
+        documentType: data.document_type || "Facture",
+      });
+      if (data.client_id) {
+        const { data: c } = await supabase.from("clients").select("id, name, email, phone, address").eq("id", data.client_id).maybeSingle();
+        if (c) setClient(c as Client);
+      }
       setLoading(false);
     };
     fetchInvoice();
@@ -53,115 +65,228 @@ export default function InvoiceDetailPage({ params }: { params: { id: string } }
 
   if (loading) {
     return (
-      <div className="flex justify-center items-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-4 border-sky-500 border-t-transparent" />
+      <div className="mx-auto max-w-4xl space-y-4">
+        <div className="skeleton h-12 rounded-xl" />
+        <div className="skeleton h-[70vh] rounded-xl" />
       </div>
     );
   }
 
   if (!invoice) {
     return (
-      <div className="max-w-7xl mx-auto space-y-6 text-center pt-20">
-        <h2 className="text-2xl font-bold text-gray-900">Facture introuvable</h2>
-        <Link href="/invoices" className="text-sky-600 hover:underline">
-          Retour à la liste des factures
-        </Link>
+      <div className="mx-auto max-w-7xl space-y-4 pt-20 text-center">
+        <h2 className="font-display text-2xl font-bold text-ink">Facture introuvable</h2>
+        <p className="text-sm text-gray-500">Elle a peut-être été supprimée, ou elle appartient à une autre entreprise.</p>
+        <Link href="/invoices" className="font-semibold text-sky-700 underline">Voir toutes les factures</Link>
       </div>
     );
   }
 
-  const handleDelete = async () => {
-    if (window.confirm("Êtes-vous sûr de vouloir supprimer cette facture ?")) {
-      await supabase.from("invoices").delete().eq("id", invoice.id);
-      router.push("/invoices");
-    }
-  };
+  const docLabel = invoice.documentType.toLowerCase();
+  const fileName = `${docLabel}-${invoice.reference}.pdf`.replace(/[^\w.-]+/g, "-");
+  const companyName = org?.name ?? "";
+  const message = [
+    `Bonjour${client?.name ? ` ${client.name}` : ""},`,
+    "",
+    `Voici votre ${docLabel} ${invoice.reference} d'un montant de ${formatCurrency(invoice.amount)}.`,
+    invoice.status !== "payée" && invoice.dueDate ? `À régler avant le ${new Date(invoice.dueDate).toLocaleDateString("fr-FR")}.` : null,
+    "",
+    "Merci de votre confiance.",
+    companyName,
+  ]
+    .filter((l) => l !== null)
+    .join("\n");
 
-  const handleArchive = () => {
-    if (window.confirm("Archiver cette facture ?")) {
-      toast("Facture archivée");
-    }
-  };
+  const previewEl = () => document.getElementById(PREVIEW_ID)?.firstElementChild as HTMLElement | null;
 
-  const handleStatusChange = async (newStatus: string) => {
-    const { error } = await supabase.from("invoices").update({ status: newStatus }).eq("id", invoice.id);
-    if (!error) {
-      setInvoice({ ...invoice, status: newStatus });
-    }
-  };
-
-  const handleGeneratePDF = async () => {
-    const element = document.getElementById("invoice-preview-container");
-    if (!element) return;
-    
-    // Use dynamic import
+  /** Fabrique le PDF de la page A4 affichée. */
+  const makePdf = async (): Promise<Blob | null> => {
+    const el = previewEl();
+    if (!el) return null;
     const html2pdf = (await import("html2pdf.js")).default;
-    
-    const opt: any = {
-      margin:       0.5,
-      filename:     `facture-${invoice.reference}.pdf`,
-      image:        { type: 'jpeg', quality: 0.98 },
-      html2canvas:  { scale: 2 },
-      jsPDF:        { unit: 'in', format: 'a4', orientation: 'portrait' }
+    const opt = {
+      margin: 0,
+      filename: fileName,
+      image: { type: "jpeg", quality: 0.95 },
+      html2canvas: { scale: 2, useCORS: true },
+      jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
     };
-    
-    html2pdf().set(opt).from(element).save();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return (await (html2pdf() as any).set(opt).from(el).outputPdf("blob")) as Blob;
   };
 
-  const shareWhatsApp = () => {
-    const text = `Bonjour,\n\nVoici le lien vers votre facture ${invoice.reference} d'un montant de ${invoice.amount} FCFA.\n\nMerci de votre confiance.`;
-    const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
-    window.open(url, "_blank");
+  const downloadPdf = async () => {
+    setBusy("pdf");
+    try {
+      const blob = await makePdf();
+      if (blob) {
+        downloadBlob(blob, fileName);
+        toast("PDF téléchargé");
+      }
+    } catch {
+      toast("Le PDF n'a pas pu être créé. Réessayez.", "error");
+    }
+    setBusy("");
   };
+
+  /** Partage du PDF lui-même (WhatsApp, Telegram, email…) depuis la feuille de partage du téléphone. */
+  const sharePdf = async () => {
+    setBusy("share");
+    try {
+      const blob = await makePdf();
+      if (blob) {
+        const file = new File([blob], fileName, { type: "application/pdf" });
+        const shared = await nativeShare({ files: [file], title: `${invoice.documentType} ${invoice.reference}`, text: message });
+        if (!shared) setShareOpen(true);
+      }
+    } catch {
+      setShareOpen(true);
+    }
+    setBusy("");
+  };
+
+  const printInvoice = () => {
+    const el = previewEl();
+    if (!el) return;
+    printHtml(el.outerHTML, "a4");
+  };
+
+  const handleDelete = async () => {
+    setConfirmDelete(false);
+    const { error, count } = await supabase.from("invoices").delete({ count: "exact" }).eq("id", invoice.id);
+    if (error || count === 0) {
+      toast("Suppression impossible : votre rôle ne le permet pas.", "error");
+      return;
+    }
+    toast(`Facture ${invoice.reference} supprimée`);
+    router.push("/invoices");
+  };
+
+  const handleStatusChange = async (newStatus: Invoice["status"]) => {
+    const { error } = await supabase.from("invoices").update({ status: newStatus }).eq("id", invoice.id);
+    if (error) {
+      toast(`Statut non modifié : ${friendlyError(error.message)}`, "error");
+      return;
+    }
+    setInvoice({ ...invoice, status: newStatus });
+    toast(`Facture marquée « ${newStatus} »`);
+  };
+
+  const statusActions = canWrite && (
+    <>
+      {invoice.status === "brouillon" && (
+        <ActionBtn onClick={() => handleStatusChange("envoyée")} icon={Send} tone="primary">Marquer envoyée</ActionBtn>
+      )}
+      {(invoice.status === "envoyée" || invoice.status === "en retard") && (
+        <ActionBtn onClick={() => handleStatusChange("payée")} icon={CheckCircle} tone="primary">Marquer payée</ActionBtn>
+      )}
+      {invoice.status === "envoyée" && (
+        <ActionBtn onClick={() => handleStatusChange("en retard")} icon={Clock}>En retard</ActionBtn>
+      )}
+    </>
+  );
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 pb-12">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <Link href="/invoices" className="flex items-center text-sm font-medium text-gray-500 hover:text-gray-900 transition-colors gap-2">
-          <ArrowLeft className="h-4 w-4" /> Retour aux factures
-        </Link>
-        
+    <div className="mx-auto max-w-4xl space-y-4 pb-28 md:pb-12">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm text-gray-500">{invoice.documentType} · {client?.name || invoice.customer}</p>
+          <h2 className="truncate font-display text-2xl font-bold text-ink">{invoice.reference}</h2>
+          <p className="font-display text-lg font-bold text-sky-700">{formatCurrency(invoice.amount)}</p>
+        </div>
         <div className="flex flex-wrap items-center gap-2">
-          {/* Status Change Buttons based on current state */}
-          {invoice.status === "brouillon" && (
-            <Button className="gap-2 bg-green-500 hover:bg-green-600" onClick={() => handleStatusChange("envoyée")}>
-              <Send className="h-4 w-4" /> Marquer comme envoyée
-            </Button>
-          )}
-          {invoice.status === "envoyée" && (
+          {statusActions}
+          {canWrite && (
             <>
-              <Button className="gap-2 bg-green-500 hover:bg-green-600" onClick={() => handleStatusChange("payée")}>
-                <CheckCircle className="h-4 w-4" /> Marquer comme payée
-              </Button>
-              <Button className="gap-2 bg-red-500 hover:bg-red-600" onClick={() => handleStatusChange("en retard")}>
-                <Clock className="h-4 w-4" /> Signaler en retard
-              </Button>
+              <ActionBtn onClick={() => router.push(`/invoices/${invoice.id}/edit`)} icon={Edit2}>Modifier</ActionBtn>
+              <button onClick={() => setConfirmDelete(true)} className="flex h-10 w-10 items-center justify-center rounded-xl border border-gray-200 bg-white text-red-600 hover:bg-red-50" aria-label="Supprimer la facture">
+                <Trash2 className="h-4 w-4" />
+              </button>
             </>
           )}
-
-          <div className="h-8 w-px bg-gray-200 mx-2 hidden sm:block"></div>
-
-          <Button variant="outline" className="gap-2" onClick={handleGeneratePDF}>
-            <Download className="h-4 w-4" /> PDF
-          </Button>
-          <Button variant="outline" className="gap-2 text-green-600 border-green-200 hover:bg-green-50" onClick={shareWhatsApp}>
-            <Share2 className="h-4 w-4" /> WhatsApp
-          </Button>
-          <Button variant="outline" className="gap-2" onClick={() => router.push(`/invoices/${invoice.id}/edit`)}>
-            <Edit2 className="h-4 w-4" /> Modifier
-          </Button>
-          <Button variant="outline" className="gap-2 text-gray-600 hover:text-gray-900" onClick={handleArchive}>
-            <Archive className="h-4 w-4" /> Archiver
-          </Button>
-          <Button variant="destructive" onClick={handleDelete} className="gap-2">
-            <Trash2 className="h-4 w-4" />
-          </Button>
         </div>
       </div>
 
-      <div id="invoice-preview-container" className="shadow-lg rounded-xl overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-500">
-        <InvoicePreview invoice={invoice} />
+      {/* Actions d'envoi — ordinateur */}
+      <div className="hidden flex-wrap gap-2 md:flex">
+        <ActionBtn onClick={sharePdf} icon={Share2} tone="primary" disabled={!!busy}>{busy === "share" ? "Préparation…" : "Partager le PDF"}</ActionBtn>
+        <ActionBtn onClick={() => window.open(whatsappShareUrl(message, client?.phone), "_blank", "noopener,noreferrer")} icon={MessageCircle}>WhatsApp</ActionBtn>
+        <ActionBtn onClick={() => (window.location.href = emailShareUrl(`${invoice.documentType} ${invoice.reference}`, message, client?.email ?? ""))} icon={Mail}>Email</ActionBtn>
+        <ActionBtn onClick={printInvoice} icon={Printer}>Imprimer</ActionBtn>
+        <ActionBtn onClick={downloadPdf} icon={Download} disabled={!!busy}>{busy === "pdf" ? "Création…" : "Télécharger le PDF"}</ActionBtn>
       </div>
+
+      <div className="mx-auto max-w-[794px] overflow-hidden rounded-xl border border-gray-200 shadow-sm">
+        <FitToWidth innerId={PREVIEW_ID}>
+          <InvoicePreview invoice={invoice} client={client} />
+        </FitToWidth>
+      </div>
+
+      {/* Actions d'envoi — téléphone : toujours à portée de pouce */}
+      <div className="fixed inset-x-0 bottom-[4.5rem] z-30 px-3 pb-[env(safe-area-inset-bottom)] md:hidden">
+        <div className="grid grid-cols-[1fr_auto_auto] gap-2 rounded-2xl bg-white p-2 shadow-xl ring-1 ring-gray-200">
+          <button onClick={sharePdf} disabled={!!busy} className="flex h-12 items-center justify-center gap-2 rounded-xl bg-sky-600 text-sm font-semibold text-white disabled:opacity-60">
+            <Share2 className="h-4 w-4" /> {busy === "share" ? "Préparation…" : "Envoyer"}
+          </button>
+          <button onClick={printInvoice} className="flex h-12 w-12 items-center justify-center rounded-xl border border-gray-200 text-ink" aria-label="Imprimer">
+            <Printer className="h-5 w-5" />
+          </button>
+          <button onClick={downloadPdf} disabled={!!busy} className="flex h-12 w-12 items-center justify-center rounded-xl border border-gray-200 text-ink disabled:opacity-60" aria-label="Télécharger le PDF">
+            <Download className="h-5 w-5" />
+          </button>
+        </div>
+      </div>
+
+      {shareOpen && (
+        <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label="Envoyer la facture">
+          <div className="fade-in absolute inset-0 bg-ink/50" onClick={() => setShareOpen(false)} />
+          <div className="sheet-up relative w-full max-w-md rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:rounded-3xl">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-ink">Envoyer {invoice.reference}</h2>
+              <button onClick={() => setShareOpen(false)} className="rounded-full bg-gray-100 p-2" aria-label="Fermer"><X className="h-5 w-5" /></button>
+            </div>
+            <p className="mt-1 text-sm text-gray-500">
+              {canNativeShare() ? "Le partage du fichier n'est pas possible ici." : "Sur ordinateur,"} téléchargez le PDF puis joignez-le au message.
+            </p>
+            <div className="mt-4 grid gap-2">
+              <a href={whatsappShareUrl(message, client?.phone)} target="_blank" rel="noreferrer" className="flex h-12 items-center gap-3 rounded-xl border border-gray-200 px-4 text-sm font-semibold text-ink">
+                <MessageCircle className="h-5 w-5 text-[#25D366]" /> WhatsApp{client?.phone ? ` · ${client.phone}` : ""}
+              </a>
+              <a href={emailShareUrl(`${invoice.documentType} ${invoice.reference}`, message, client?.email ?? "")} className="flex h-12 items-center gap-3 rounded-xl border border-gray-200 px-4 text-sm font-semibold text-ink">
+                <Mail className="h-5 w-5" /> Email{client?.email ? ` · ${client.email}` : ""}
+              </a>
+              <button onClick={downloadPdf} className="flex h-12 items-center gap-3 rounded-xl border border-gray-200 px-4 text-sm font-semibold text-ink">
+                <Download className="h-5 w-5" /> Télécharger le PDF
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmModal
+        isOpen={confirmDelete}
+        title="Supprimer cette facture ?"
+        message={`La facture ${invoice.reference} sera définitivement supprimée.`}
+        confirmLabel="Supprimer"
+        onConfirm={handleDelete}
+        onCancel={() => setConfirmDelete(false)}
+      />
     </div>
+  );
+}
+
+function ActionBtn({
+  onClick, icon: Icon, children, tone, disabled,
+}: { onClick: () => void; icon: typeof Send; children: React.ReactNode; tone?: "primary"; disabled?: boolean }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={`flex h-10 items-center gap-2 rounded-xl px-3.5 text-sm font-semibold disabled:opacity-60 ${
+        tone === "primary" ? "bg-sky-600 text-white hover:bg-sky-700" : "border border-gray-200 bg-white text-ink hover:bg-gray-50"
+      }`}
+    >
+      <Icon className="h-4 w-4" /> {children}
+    </button>
   );
 }

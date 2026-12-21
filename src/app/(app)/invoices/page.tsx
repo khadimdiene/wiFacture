@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from "react";
 import { Plus } from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import Link from "next/link";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { InvoiceTable } from "@/components/invoices/InvoiceTable";
 import { supabase } from "@/lib/supabase";
 import { Invoice } from "@/lib/types";
@@ -43,23 +44,18 @@ export default function InvoicesPage() {
   }, []);
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold text-gray-900 tracking-tight">
-          {loading ? "Chargement..." : `Liste des factures (${invoices.length})`}
-        </h1>
-        <Button onClick={() => window.location.href = '/invoices/new'} className="gap-2">
-          <Plus className="h-4 w-4" /> Nouvelle Facture
-        </Button>
+    <div className="mx-auto max-w-7xl space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-ink">Factures</h1>
+          {!loading && <p className="text-sm text-gray-500">{invoices.length} facture{invoices.length > 1 ? "s" : ""} au total</p>}
+        </div>
+        <Link href="/invoices/new" className="inline-flex h-11 shrink-0 items-center gap-2 rounded-xl bg-sky-600 px-4 text-sm font-semibold text-white hover:bg-sky-700">
+          <Plus className="h-4 w-4" /> Nouvelle<span className="hidden sm:inline"> facture</span>
+        </Link>
       </div>
 
-      {loading ? (
-        <div className="flex items-center justify-center h-64">
-          <div className="animate-spin rounded-full h-10 w-10 border-4 border-sky-500 border-t-transparent" />
-        </div>
-      ) : (
-        <InvoiceTable invoices={invoices} />
-      )}
+      {loading ? <PageSkeleton /> : <InvoiceTable invoices={invoices} />}
     </div>
   );
 }

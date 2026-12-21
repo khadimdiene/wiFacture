@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { CreateInvoiceForm } from "@/components/invoices/CreateInvoiceForm";
-import { notFound } from "next/navigation";
+import { notFound, useParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
-export default function EditInvoicePage({ params }: { params: { id: string } }) {
+export default function EditInvoicePage() {
+  // Next.js 16 : les paramètres de route se lisent avec useParams() dans un composant client.
+  const params = useParams<{ id: string }>();
   const [invoice, setInvoice] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
