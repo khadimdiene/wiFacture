@@ -1280,4 +1280,139 @@ grant execute on function public.plan_price(text, text) to anon, authenticated;
 revoke execute on function public.admin_list_organizations() from public, anon;
 grant execute on function public.admin_list_organizations() to authenticated;
 
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 13. SUPPORT : les utilisateurs signalent un bug ou posent une question
+--   * Chaque demande garde l'email et l'entreprise de l'auteur (remplis par la
+--     base, pas par le navigateur) : l'équipe sait à qui répondre.
+--   * L'auteur voit ses demandes et la réponse ; le super administrateur voit tout,
+--     répond et marque la demande « résolue ».
+-- ─────────────────────────────────────────────────────────────────────────────
+create table if not exists public.support_tickets (
+  id                 uuid primary key default gen_random_uuid(),
+  number             bigint generated always as identity,
+  organization_id    uuid references public.organizations(id) on delete set null,
+  user_id            uuid references auth.users(id) on delete set null,
+  email              text not null,
+  full_name          text,
+  category           text not null default 'bug' check (category in ('bug','question','idee')),
+  subject            text not null check (char_length(subject) between 3 and 140),
+  message            text not null check (char_length(message) between 5 and 4000),
+  page               text,
+  status             text not null default 'ouvert' check (status in ('ouvert','en_cours','résolu')),
+  admin_reply        text check (admin_reply is null or char_length(admin_reply) <= 4000),
+  created_at         timestamptz not null default now(),
+  updated_at         timestamptz not null default now(),
+  replied_at         timestamptz,
+  resolved_at        timestamptz,
+  seen_at            timestamptz,
+  admin_notified_at  timestamptz
+);
+create index if not exists support_tickets_user_idx on public.support_tickets(user_id, created_at desc);
+create index if not exists support_tickets_status_idx on public.support_tickets(status, created_at desc);
+
+alter table public.support_tickets enable row level security;
+drop policy if exists support_select on public.support_tickets;
+create policy support_select on public.support_tickets for select to authenticated
+  using (user_id = auth.uid() or public.is_super_admin());
+-- Aucune règle d'écriture : création et réponses passent par les fonctions ci-dessous.
+
+-- Nouvelle demande (l'email, le nom et l'entreprise viennent du compte connecté).
+create or replace function public.support_create_ticket(
+  p_category text, p_subject text, p_message text, p_page text default null
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_subject text := trim(coalesce(p_subject, ''));
+  v_message text := trim(coalesce(p_message, ''));
+  v_recent integer;
+  v_t support_tickets%rowtype;
+begin
+  if auth.uid() is null then raise exception 'Non connecté.'; end if;
+  if coalesce(p_category, '') not in ('bug','question','idee') then raise exception 'Type de demande invalide.'; end if;
+  if char_length(v_subject) < 3 then raise exception 'Le sujet est trop court.'; end if;
+  if char_length(v_subject) > 140 then raise exception 'Le sujet est trop long (140 caractères maximum).'; end if;
+  if char_length(v_message) < 5 then raise exception 'Décrivez le problème en quelques mots.'; end if;
+  if char_length(v_message) > 4000 then raise exception 'Le message est trop long (4000 caractères maximum).'; end if;
+
+  select count(*) into v_recent from support_tickets
+   where user_id = auth.uid() and created_at > now() - interval '1 hour';
+  if v_recent >= 5 then raise exception 'Vous avez envoyé beaucoup de demandes : réessayez dans une heure.'; end if;
+
+  insert into support_tickets (organization_id, user_id, email, full_name, category, subject, message, page)
+  select public.current_org_id(), u.id, u.email, nullif(p.full_name, ''), p_category, v_subject, v_message,
+         left(nullif(trim(coalesce(p_page, '')), ''), 200)
+  from auth.users u left join profiles p on p.id = u.id
+  where u.id = auth.uid()
+  returning * into v_t;
+
+  return to_jsonb(v_t);
+end $$;
+
+-- L'utilisateur a lu les réponses (fait disparaître la pastille « nouvelle réponse »).
+create or replace function public.support_mark_seen()
+returns void language sql security definer set search_path = public as $$
+  update support_tickets set seen_at = now()
+   where user_id = auth.uid() and replied_at is not null and (seen_at is null or seen_at < replied_at)
+$$;
+
+create or replace function public.support_unread_count()
+returns integer language sql stable security definer set search_path = public as $$
+  select count(*)::integer from support_tickets
+   where user_id = auth.uid() and replied_at is not null and (seen_at is null or seen_at < replied_at)
+$$;
+
+-- Super admin : toutes les demandes, les plus urgentes d'abord.
+create or replace function public.admin_list_tickets()
+returns table (
+  id uuid, number bigint, organization_id uuid, organization_name text, email text, full_name text,
+  category text, subject text, message text, page text, status text, admin_reply text,
+  created_at timestamptz, replied_at timestamptz, resolved_at timestamptz
+) language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_super_admin() then raise exception 'Accès réservé au super administrateur.'; end if;
+  return query
+  select t.id, t.number, t.organization_id, o.name, t.email, t.full_name,
+         t.category, t.subject, t.message, t.page, t.status, t.admin_reply,
+         t.created_at, t.replied_at, t.resolved_at
+  from support_tickets t left join organizations o on o.id = t.organization_id
+  order by case t.status when 'ouvert' then 0 when 'en_cours' then 1 else 2 end, t.created_at desc
+  limit 500;
+end $$;
+
+-- Super admin : répondre et changer le statut.
+create or replace function public.admin_update_ticket(p_id uuid, p_status text, p_reply text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_reply text := nullif(trim(coalesce(p_reply, '')), '');
+  v_t support_tickets%rowtype;
+begin
+  if not public.is_super_admin() then raise exception 'Accès réservé au super administrateur.'; end if;
+  if p_status not in ('ouvert','en_cours','résolu') then raise exception 'Statut invalide.'; end if;
+  if char_length(coalesce(v_reply, '')) > 4000 then raise exception 'Réponse trop longue.'; end if;
+
+  update support_tickets set
+    status      = p_status,
+    admin_reply = coalesce(v_reply, admin_reply),
+    replied_at  = case when v_reply is not null and v_reply is distinct from admin_reply then now() else replied_at end,
+    resolved_at = case when p_status = 'résolu' then coalesce(resolved_at, now()) else null end,
+    updated_at  = now()
+  where id = p_id
+  returning * into v_t;
+  if not found then raise exception 'Demande introuvable.'; end if;
+  return to_jsonb(v_t);
+end $$;
+
+revoke execute on function public.support_create_ticket(text, text, text, text) from public, anon;
+revoke execute on function public.support_mark_seen() from public, anon;
+revoke execute on function public.support_unread_count() from public, anon;
+revoke execute on function public.admin_list_tickets() from public, anon;
+revoke execute on function public.admin_update_ticket(uuid, text, text) from public, anon;
+grant execute on function public.support_create_ticket(text, text, text, text) to authenticated;
+grant execute on function public.support_mark_seen() to authenticated;
+grant execute on function public.support_unread_count() to authenticated;
+grant execute on function public.admin_list_tickets() to authenticated;
+grant execute on function public.admin_update_ticket(uuid, text, text) to authenticated;
+revoke insert, update, delete on public.support_tickets from anon, authenticated;
+grant select on public.support_tickets to authenticated;
+grant select, update on public.support_tickets to service_role;
+
 select 'WiFacture multi-entreprises OK' as resultat;

@@ -11,11 +11,13 @@ import { cn } from "@/lib/utils";
 import { NAV_SECTIONS, isActive, type NavItem } from "./nav";
 import { PlanBadge } from "./PlanBadge";
 import { Logo } from "@/components/ui/Logo";
+import { useSupportUnread } from "@/lib/support";
 
 export function Sidebar() {
   const pathname = usePathname();
   const { org, email, fullName, hasModule, roleAllows, isSuperAdmin } = useOrg();
   const [moreOpen, setMoreOpen] = useState(false);
+  const unread = useSupportUnread();
 
   return (
     <div className="flex h-full w-full flex-col border-r border-gray-200 bg-white">
@@ -29,7 +31,7 @@ export function Sidebar() {
 
       <nav className="flex-1 overflow-y-auto px-3 pb-4 hide-scrollbar" aria-label="Navigation principale">
         {NAV_SECTIONS.map((section) => {
-          const items = section.items.filter((i) => roleAllows(i.module));
+          const items = section.items.filter((i) => !i.module || roleAllows(i.module));
           if (items.length === 0) return null;
           const hasActive = items.some((i) => isActive(pathname, i.href));
           const open = !section.collapsible || moreOpen || hasActive;
@@ -50,7 +52,13 @@ export function Sidebar() {
               {open && (
                 <ul className="space-y-0.5">
                   {items.map((item) => (
-                    <NavLink key={item.href} item={item} active={isActive(pathname, item.href)} locked={!hasModule(item.module)} />
+                    <NavLink
+                      key={item.href}
+                      item={item}
+                      active={isActive(pathname, item.href)}
+                      locked={!!item.module && !hasModule(item.module)}
+                      badge={item.href === "/support" ? unread : 0}
+                    />
                   ))}
                 </ul>
               )}
@@ -109,7 +117,7 @@ export function Sidebar() {
   );
 }
 
-function NavLink({ item, active, locked }: { item: NavItem; active: boolean; locked: boolean }) {
+function NavLink({ item, active, locked, badge = 0 }: { item: NavItem; active: boolean; locked: boolean; badge?: number }) {
   return (
     <li>
       <Link
@@ -122,6 +130,11 @@ function NavLink({ item, active, locked }: { item: NavItem; active: boolean; loc
       >
         <item.icon className={cn("h-[18px] w-[18px] shrink-0", active ? "text-sky-600" : "text-gray-400")} />
         <span className="flex-1 truncate">{item.name}</span>
+        {badge > 0 && (
+          <span className="rounded-full bg-wax px-1.5 text-[11px] font-bold text-ink" aria-label={`${badge} nouvelle(s) réponse(s)`}>
+            {badge}
+          </span>
+        )}
         {locked && <Lock className="h-3.5 w-3.5 text-gray-300" aria-label="Non inclus dans votre forfait" />}
       </Link>
     </li>

@@ -7,6 +7,7 @@ import { friendlyError } from "@/lib/org-context";
 import { PLANS, planByCode, formatFcfa } from "@/lib/plans";
 import { formatCurrency } from "@/lib/utils";
 import { Modal } from "@/components/ui/Modal";
+import { SupportInbox, type AdminTicket } from "@/components/admin/SupportInbox";
 
 interface OrgRow {
   id: string;
@@ -64,16 +65,24 @@ export default function AdminPage() {
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [view, setView] = useState<"orgs" | "payments">("orgs");
+  const [view, setView] = useState<"orgs" | "payments" | "support">(() =>
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("vue") === "support" ? "support" : "orgs",
+  );
+  const [tickets, setTickets] = useState<AdminTicket[]>([]);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [editing, setEditing] = useState<OrgRow | null>(null);
 
   const load = useCallback(async () => {
-    const [orgs, pays] = await Promise.all([supabase.rpc("admin_list_organizations"), supabase.rpc("admin_list_payments", { p_limit: 300 })]);
+    const [orgs, pays, tix] = await Promise.all([
+      supabase.rpc("admin_list_organizations"),
+      supabase.rpc("admin_list_payments", { p_limit: 300 }),
+      supabase.rpc("admin_list_tickets"),
+    ]);
     if (orgs.error) setError(friendlyError(orgs.error.message));
     setRows((orgs.data ?? []) as OrgRow[]);
     setPayments((pays.data ?? []) as PaymentRow[]);
+    setTickets((tix.data ?? []) as AdminTicket[]);
     setLoading(false);
   }, []);
 
@@ -137,20 +146,23 @@ export default function AdminPage() {
         <Stat icon={Building2} label="Revenu annuel estimé" value={formatFcfa(arr)} />
       </div>
 
-      <div className="inline-flex rounded-full border border-gray-200 bg-white p-1 text-sm">
+      <div className="hide-scrollbar flex max-w-full overflow-x-auto rounded-full border border-gray-200 bg-white p-1 text-sm sm:inline-flex">
         {(
           [
             ["orgs", `Entreprises (${rows.length})`],
             ["payments", `Paiements (${payments.length})`],
+            ["support", `Support${tickets.some((t) => t.status === "ouvert") ? ` (${tickets.filter((t) => t.status === "ouvert").length})` : ""}`],
           ] as const
         ).map(([id, label]) => (
-          <button key={id} onClick={() => setView(id)} className={`rounded-full px-4 py-1.5 font-semibold ${view === id ? "bg-sky-600 text-white" : "text-gray-600"}`}>
+          <button key={id} onClick={() => setView(id)} className={`shrink-0 whitespace-nowrap rounded-full px-4 py-1.5 font-semibold ${view === id ? "bg-sky-600 text-white" : "text-gray-600"}`}>
             {label}
           </button>
         ))}
       </div>
 
-      {view === "payments" ? (
+      {view === "support" ? (
+        <SupportInbox tickets={tickets} onChange={(t) => setTickets((list) => list.map((x) => (x.id === t.id ? t : x)))} />
+      ) : view === "payments" ? (
         <PaymentsList payments={payments} />
       ) : (
         <>

@@ -13,6 +13,7 @@ import { format } from "date-fns";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { friendlyError } from "@/lib/org-context";
+import { useToast } from "@/components/ui/Toast";
 
 export interface InvoiceItem {
   id: string;
@@ -23,6 +24,7 @@ export interface InvoiceItem {
 }
 
 export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
+  const toast = useToast();
   const router = useRouter();
   
   const [clients, setClients] = useState<any[]>([]);
@@ -108,7 +110,7 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
 
   const saveInvoice = async (status: string) => {
     if (!clientId) {
-      alert("Veuillez sélectionner un client.");
+      toast("Veuillez sélectionner un client.", "error");
       return;
     }
     setIsSaving(true);
@@ -131,9 +133,9 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
       const { error } = await supabase.from("invoices").update(invoicePayload).eq("id", initialData.id);
       if (error) {
         if (error.code === '23505') {
-          alert("Erreur : Ce numéro de document existe déjà. Veuillez utiliser une référence unique pour éviter les doublons.");
+          toast("Erreur : Ce numéro de document existe déjà. Veuillez utiliser une référence unique pour éviter les doublons.", "error");
         } else {
-          alert(friendlyError(error.message));
+          toast(friendlyError(error.message), "error");
         }
       } else {
         setIsDirty(false);
@@ -143,9 +145,9 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
       const { data, error } = await supabase.from("invoices").insert([invoicePayload]).select().single();
       if (error) {
         if (error.code === '23505') {
-          alert("Erreur : Ce numéro de document existe déjà. Veuillez utiliser une référence unique pour éviter les doublons.");
+          toast("Erreur : Ce numéro de document existe déjà. Veuillez utiliser une référence unique pour éviter les doublons.", "error");
         } else {
-          alert(friendlyError(error.message));
+          toast(friendlyError(error.message), "error");
         }
       } else if (data) {
         setIsDirty(false);

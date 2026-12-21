@@ -14,6 +14,7 @@ import {
   Calculator,
   Users,
   Settings,
+  LifeBuoy,
   type LucideIcon,
 } from "lucide-react";
 import type { ModuleKey } from "@/lib/plans";
@@ -22,7 +23,8 @@ export interface NavItem {
   name: string;
   href: string;
   icon: LucideIcon;
-  module: ModuleKey;
+  /** Module requis (absent = accessible à tous, quel que soit le forfait ou le rôle) */
+  module?: ModuleKey;
   /** Teinte de la tuile dans le menu mobile */
   tint: string;
 }
@@ -68,6 +70,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { name: "Équipe", href: "/hr", icon: Users, module: "team", tint: "bg-gray-100 text-gray-700" },
       { name: "Paramètres", href: "/settings", icon: Settings, module: "settings", tint: "bg-gray-100 text-gray-700" },
+      { name: "Support", href: "/support", icon: LifeBuoy, tint: "bg-gray-100 text-gray-700" },
     ],
   },
 ];

@@ -9,8 +9,11 @@ import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { Plus, Search, Edit2, Trash2, Users, Eye, FileText } from "lucide-react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
+import { friendlyError } from "@/lib/org-context";
+import { useToast } from "@/components/ui/Toast";
 
 export function ClientList() {
+  const toast = useToast();
   const [clients, setClients] = useState<any[]>([]);
   const [invoices, setInvoices] = useState<any[]>([]);
   const [search, setSearch] = useState("");
@@ -52,26 +55,22 @@ export function ClientList() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (editingClient) {
-      const { data } = await supabase.from("clients").update(formData).eq("id", editingClient.id).select().single();
-      if (data) {
-        setClients(clients.map(c => c.id === editingClient.id ? data : c));
-      }
-    } else {
-      const { data } = await supabase.from("clients").insert([formData]).select().single();
-      if (data) {
-        setClients([data, ...clients]);
-      }
-    }
+    const { data, error } = editingClient
+      ? await supabase.from("clients").update(formData).eq("id", editingClient.id).select().single()
+      : await supabase.from("clients").insert([formData]).select().single();
+    if (error || !data) return toast(friendlyError(error?.message ?? "Enregistrement impossible."), "error");
+    setClients(editingClient ? clients.map((c) => (c.id === editingClient.id ? data : c)) : [data, ...clients]);
     setIsModalOpen(false);
+    toast(editingClient ? "Client modifié" : `« ${data.name} » ajouté à vos clients`);
   };
 
   const handleDeleteConfirm = async () => {
-    if (deleteTarget) {
-      await supabase.from("clients").delete().eq("id", deleteTarget.id);
-      setClients(clients.filter(c => c.id !== deleteTarget.id));
-      setDeleteTarget(null);
-    }
+    if (!deleteTarget) return;
+    const { error } = await supabase.from("clients").delete().eq("id", deleteTarget.id);
+    setDeleteTarget(null);
+    if (error) return toast(friendlyError(error.message), "error");
+    setClients(clients.filter((c) => c.id !== deleteTarget.id));
+    toast("Client supprimé");
   };
 
   const getClientInvoiceCount = (clientId: string) =>

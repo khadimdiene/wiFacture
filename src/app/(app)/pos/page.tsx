@@ -9,6 +9,7 @@ import { formatCurrency } from "@/lib/utils";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { EmptyState } from "@/components/ui/EmptyState";
 import type { Product } from "@/lib/types";
+import { useToast } from "@/components/ui/Toast";
 
 type Method = "Espèces" | "Wave" | "Orange Money" | "Carte";
 const METHODS: { id: Method; icon: typeof Banknote; tone: string }[] = [
@@ -34,6 +35,7 @@ interface Sale {
 }
 
 export default function PosPage() {
+  const toast = useToast();
   const { currentStore, org, canWrite } = useOrg();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -137,7 +139,7 @@ export default function PosPage() {
     if (!cancelTarget) return;
     const { error: err } = await supabase.rpc("pos_cancel_sale", { p_sale_id: cancelTarget.id });
     setCancelTarget(null);
-    if (err) return alert(friendlyError(err.message));
+    if (err) return toast(friendlyError(err.message), "error");
     loadProducts();
     loadSales();
   };

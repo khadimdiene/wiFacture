@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Modal } from "@/components/ui/Modal";
+import { useToast } from "@/components/ui/Toast";
 
 interface ManufacturingOrder {
   id: string;
@@ -21,6 +22,7 @@ interface ManufacturingOrder {
 }
 
 export default function ManufacturingPage() {
+  const toast = useToast();
   const [orders, setOrders] = useState<ManufacturingOrder[]>([]);
   const [search, setSearch] = useState("");
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -64,7 +66,7 @@ export default function ManufacturingPage() {
       })
       .select()
       .single();
-    if (error) return alert(friendlyError(error.message));
+    if (error) return toast(friendlyError(error.message), "error");
     setOrders([fromRow(data), ...orders]);
     setIsCreateModalOpen(false);
     setForm({ product: "", quantity: "", endDate: "" });
@@ -81,7 +83,7 @@ export default function ManufacturingPage() {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(async () => {
       const { error } = await supabase.from("manufacturing_orders").update({ progress, status }).eq("id", id);
-      if (error) alert(friendlyError(error.message));
+      if (error) toast(friendlyError(error.message), "error");
     }, 400);
   };
 

@@ -48,6 +48,7 @@ Vercel › projet `wi-facture` › Settings › Environment Variables (environne
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase › Project Settings › API Keys › clé **secret / service_role** |
 | `RESEND_API_KEY` | la clé Resend de l'étape 3 |
 | `EMAIL_FROM` | `WiFacture <facturation@votre-domaine.com>` |
+| `SUPPORT_EMAIL` | votre adresse : elle reçoit chaque nouvelle demande de la page Support |
 | `CRON_SECRET` | une suite aléatoire d'au moins 32 caractères (générateur de mots de passe) |
 | `WAVE_API_KEY`, `WAVE_WEBHOOK_SECRET` | étape 5 |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | étape 6 |

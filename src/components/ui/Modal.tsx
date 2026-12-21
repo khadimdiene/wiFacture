@@ -29,9 +29,9 @@ export function Modal({ isOpen, onClose, title, children, size = "md" }: ModalPr
 
   return (
     <div className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="fixed inset-0 bg-ink/50" onClick={onClose} />
+      <div className="fade-in fixed inset-0 bg-ink/50" onClick={onClose} />
       <div
-        className={`pb-safe relative z-[101] flex max-h-[92vh] w-full flex-col rounded-t-3xl bg-white shadow-xl sm:m-4 sm:rounded-2xl ${size === "lg" ? "sm:max-w-3xl" : "sm:max-w-lg"}`}
+        className={`sheet-up pb-safe relative z-[101] flex max-h-[92vh] w-full flex-col rounded-t-3xl bg-white shadow-xl sm:m-4 sm:rounded-2xl ${size === "lg" ? "sm:max-w-3xl" : "sm:max-w-lg"}`}
       >
         <div className="flex items-center justify-between gap-4 border-b border-gray-100 px-5 py-4">
           <h3 className="font-display text-lg font-bold text-ink">{title}</h3>

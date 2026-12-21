@@ -9,6 +9,7 @@ import { ROLE_LABELS } from "@/lib/plans";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { useToast } from "@/components/ui/Toast";
 
 interface Member {
   user_id: string;
@@ -34,6 +35,7 @@ const ROLE_HELP: Record<string, string> = {
 const ASSIGNABLE = ["admin", "comptable", "commercial", "caissier", "lecture"];
 
 export default function TeamPage() {
+  const toast = useToast();
   const { isAdmin, userId, stores, plan, usage, org, refresh } = useOrg();
   const [members, setMembers] = useState<Member[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
@@ -68,13 +70,15 @@ export default function TeamPage() {
     const { error: err } = await supabase.from("organization_invites").insert({ organization_id: org.id, email: email.trim().toLowerCase(), role, invited_by: userId });
     setBusy(false);
     if (err) return setError(friendlyError(err.message));
+    toast(`Invitation enregistrée pour ${email.trim().toLowerCase()}`);
     setEmail("");
     load();
   };
 
   const changeRole = async (m: Member, newRole: string, storeId: string | null = m.store_id) => {
     const { error: err } = await supabase.rpc("org_update_member", { p_user: m.user_id, p_role: newRole, p_store: newRole === "caissier" ? storeId : null });
-    if (err) return alert(friendlyError(err.message));
+    if (err) return toast(friendlyError(err.message), "error");
+    toast("Rôle mis à jour");
     load();
   };
 
@@ -82,7 +86,8 @@ export default function TeamPage() {
     if (!removeTarget) return;
     const { error: err } = await supabase.rpc("org_remove_member", { p_user: removeTarget.user_id });
     setRemoveTarget(null);
-    if (err) return alert(friendlyError(err.message));
+    if (err) return toast(friendlyError(err.message), "error");
+    toast("Membre retiré de l'équipe");
     load();
     refresh();
   };

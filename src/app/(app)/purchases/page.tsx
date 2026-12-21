@@ -10,6 +10,7 @@ import { Modal } from "@/components/ui/Modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
+import { useToast } from "@/components/ui/Toast";
 
 interface Purchase {
   id: string;
@@ -24,6 +25,7 @@ interface Purchase {
 }
 
 export default function PurchasesPage() {
+  const toast = useToast();
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -87,9 +89,9 @@ export default function PurchasesPage() {
     const { data, error } = await supabase.from('purchases').insert([newPurchase]).select().single();
     if (error) {
       if (error.code === '23505') {
-        alert("Erreur : Cette référence existe déjà. Veuillez éviter les doublons ou réessayer.");
+        toast("Erreur : Cette référence existe déjà. Veuillez éviter les doublons ou réessayer.", "error");
       } else {
-        alert("Une erreur est survenue lors de l'enregistrement.");
+        toast("Une erreur est survenue lors de l'enregistrement.", "error");
       }
     } else if (data) {
       setPurchases([{ id: data.id, ...newPurchase }, ...purchases]);

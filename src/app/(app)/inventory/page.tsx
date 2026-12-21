@@ -13,11 +13,13 @@ import { Modal } from "@/components/ui/Modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { EmptyState } from "@/components/ui/EmptyState";
 import type { Product } from "@/lib/types";
+import { useToast } from "@/components/ui/Toast";
 
 
 const emptyForm = { name: "", category: "", sku: "", price: "", cost_price: "", stock: "", min_stock: "", track_stock: true };
 
 export default function InventoryPage() {
+  const toast = useToast();
   const { currentStore, canWrite, plan, usage, refresh } = useOrg();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -108,6 +110,7 @@ export default function InventoryPage() {
     setSaving(false);
     if (err) return setError(friendlyError(err.message));
     setFormOpen(false);
+    toast(editing ? `« ${payload.name} » modifié` : `« ${payload.name} » ajouté au stock`);
     await load();
     if (!editing) refresh();
   };
@@ -118,7 +121,7 @@ export default function InventoryPage() {
     const { error: err } = await supabase.from("products").update({ stock: next }).eq("id", p.id);
     if (err) {
       setProducts((list) => list.map((x) => (x.id === p.id ? { ...x, stock: p.stock } : x)));
-      alert(friendlyError(err.message));
+      toast(friendlyError(err.message), "error");
     }
   };
 
@@ -126,7 +129,8 @@ export default function InventoryPage() {
     if (!deleteTarget) return;
     const { error: err } = await supabase.from("products").delete().eq("id", deleteTarget.id);
     setDeleteTarget(null);
-    if (err) return alert(friendlyError(err.message));
+    if (err) return toast(friendlyError(err.message), "error");
+    toast("Produit supprimé");
     await load();
     refresh();
   };

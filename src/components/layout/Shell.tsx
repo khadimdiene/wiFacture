@@ -9,11 +9,16 @@ import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import { MobileNav } from "./MobileNav";
 import { TableCards } from "./TableCards";
+import { ToastProvider } from "@/components/ui/Toast";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
+import { InstallAppBanner } from "@/components/pwa/InstallApp";
 
 export function Shell({ children }: { children: React.ReactNode }) {
   return (
     <OrgProvider>
-      <ShellInner>{children}</ShellInner>
+      <ToastProvider>
+        <ShellInner>{children}</ShellInner>
+      </ToastProvider>
     </OrgProvider>
   );
 }
@@ -23,8 +28,12 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--background)]">
-        <div className="h-10 w-10 animate-spin rounded-full border-4 border-sky-600 border-t-transparent" aria-label="Chargement" />
+      <div className="min-h-screen bg-[var(--background)] md:pl-64">
+        <div className="fixed inset-y-0 left-0 hidden w-64 border-r border-gray-200 bg-white md:block" />
+        <div className="h-14 border-b border-gray-200 bg-white md:h-16" />
+        <div className="mx-auto max-w-7xl px-4 pt-5 sm:px-6 md:pt-8 lg:px-8">
+          <PageSkeleton />
+        </div>
       </div>
     );
   }
@@ -53,6 +62,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-screen flex-col md:pl-64">
         <Topbar />
         <PlanBanner />
+        <InstallAppBanner />
         <main className="flex-1">
           <div className="mx-auto w-full max-w-7xl px-4 pb-28 pt-5 sm:px-6 md:pb-10 md:pt-8 lg:px-8">
             <ModuleGate>{children}</ModuleGate>

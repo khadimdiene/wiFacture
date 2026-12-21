@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { NAV_SECTIONS, isActive } from "./nav";
 import { OrgSwitcher } from "./Topbar";
 import { PlanBadge } from "./PlanBadge";
+import { useSupportUnread } from "@/lib/support";
 
 const TABS = [
   { name: "Accueil", href: "/dashboard", icon: LayoutDashboard, module: "dashboard" as const },
@@ -24,6 +25,7 @@ export function MobileNav() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const { roleAllows, hasModule, isSuperAdmin, email, org } = useOrg();
+  const unread = useSupportUnread();
 
   useEffect(() => setOpen(false), [pathname]);
   useEffect(() => {
@@ -83,7 +85,10 @@ export function MobileNav() {
               className={cn("flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium", open ? "text-sky-700" : "text-gray-500")}
               aria-expanded={open}
             >
-              <LayoutGrid className="h-5 w-5" />
+              <span className="relative">
+                <LayoutGrid className="h-5 w-5" />
+                {unread > 0 && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-wax ring-2 ring-white" aria-label="Nouvelle réponse du support" />}
+              </span>
               Tout
             </button>
           </li>
@@ -110,14 +115,14 @@ export function MobileNav() {
             </div>
 
             {NAV_SECTIONS.map((section) => {
-              const items = section.items.filter((i) => roleAllows(i.module));
+              const items = section.items.filter((i) => !i.module || roleAllows(i.module));
               if (!items.length) return null;
               return (
                 <section key={section.title} className="px-5 py-3">
                   <h2 className="mb-2 text-sm font-semibold text-gray-500">{section.title}</h2>
                   <div className="grid grid-cols-3 gap-2.5">
                     {items.map((item) => {
-                      const locked = !hasModule(item.module);
+                      const locked = !!item.module && !hasModule(item.module);
                       const active = isActive(pathname, item.href);
                       return (
                         <Link
@@ -133,6 +138,9 @@ export function MobileNav() {
                           </span>
                           {item.name}
                           {locked && <Lock className="absolute right-2 top-2 h-3.5 w-3.5 text-gray-400" aria-label="Non inclus dans votre forfait" />}
+                          {item.href === "/support" && unread > 0 && (
+                            <span className="absolute right-2 top-2 rounded-full bg-wax px-1.5 text-[11px] font-bold text-ink">{unread}</span>
+                          )}
                         </Link>
                       );
                     })}

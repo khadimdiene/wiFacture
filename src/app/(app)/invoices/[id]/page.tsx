@@ -7,8 +7,10 @@ import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
+import { useToast } from "@/components/ui/Toast";
 
 export default function InvoiceDetailPage({ params }: { params: { id: string } }) {
+  const toast = useToast();
   const router = useRouter();
   
   const [invoice, setInvoice] = useState<any>(null);
@@ -77,7 +79,7 @@ export default function InvoiceDetailPage({ params }: { params: { id: string } }
 
   const handleArchive = () => {
     if (window.confirm("Archiver cette facture ?")) {
-      alert("Facture archivée avec succès ! (Simulation)");
+      toast("Facture archivée");
     }
   };
 

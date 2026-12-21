@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { Menu, X } from "lucide-react";
 import { Logo } from "@/components/ui/Logo";
+import { InstallAppButton } from "@/components/pwa/InstallApp";
 
 const LINKS = [
   { href: "#fonctions", label: "Fonctions" },
@@ -31,6 +32,7 @@ export function LandingNav() {
         </nav>
 
         <div className="hidden items-center gap-2 md:flex">
+          <InstallAppButton className="px-3 py-2 text-sky-800 hover:bg-sky-50" />
           <Link href="/login" className="rounded-xl px-4 py-2 text-sm font-semibold text-sky-900 hover:bg-sky-50">
             Se connecter
           </Link>
@@ -39,9 +41,12 @@ export function LandingNav() {
           </Link>
         </div>
 
-        <button onClick={() => setOpen((v) => !v)} className="rounded-lg p-2 text-sky-900 md:hidden" aria-expanded={open} aria-label="Menu">
-          {open ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
-        </button>
+        <div className="flex items-center gap-1 md:hidden">
+          <InstallAppButton className="h-10 bg-sky-50 px-3 text-sky-800" />
+          <button onClick={() => setOpen((v) => !v)} className="rounded-lg p-2 text-sky-900 md:hidden" aria-expanded={open} aria-label="Menu">
+            {open ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+          </button>
+        </div>
       </div>
 
       {open && (
