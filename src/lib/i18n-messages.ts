@@ -191,6 +191,8 @@ const fr = {
   "auth.err.phone": "Indiquez votre numéro WhatsApp (9 chiffres minimum).",
   "auth.err.disposable": "Les adresses email temporaires ne sont pas acceptées. Utilisez votre email habituel.",
   "auth.err.provider": "Cette méthode de connexion n'est pas encore disponible. Utilisez votre email.",
+  "auth.err.server": "Le service de connexion ne répond pas pour le moment. Réessayez dans une minute ; si cela continue, écrivez-nous sur WhatsApp.",
+  "auth.err.mail": "Votre compte n'a pas pu recevoir l'email de confirmation. Réessayez dans une minute ou écrivez-nous sur WhatsApp.",
 } as const;
 
 export type MessageKey = keyof typeof fr;
@@ -374,6 +376,8 @@ const en: Record<MessageKey, string> = {
   "auth.err.phone": "Enter your WhatsApp number (at least 9 digits).",
   "auth.err.disposable": "Temporary email addresses are not accepted. Use your usual email.",
   "auth.err.provider": "This sign-in method is not available yet. Use your email.",
+  "auth.err.server": "The sign-in service is not responding right now. Try again in a minute; if it keeps happening, message us on WhatsApp.",
+  "auth.err.mail": "We could not send your confirmation email. Try again in a minute or message us on WhatsApp.",
 };
 
 export const MESSAGES: Record<"fr" | "en", Record<MessageKey, string>> = { fr, en };

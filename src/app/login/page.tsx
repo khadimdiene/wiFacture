@@ -25,6 +25,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 function translateAuthError(message: string, lang: Lang) {
   const t = (k: Parameters<typeof translate>[1]) => translate(lang, k);
+  // Serveur muet (délai dépassé, 502/503/504) : la bibliothèque renvoie « {} » ou un message vide.
+  if (!message || /^\s*\{\s*\}\s*$/.test(message) || /failed to fetch|network|timeout|gateway/i.test(message)) return t("auth.err.server");
+  if (/error sending|smtp/i.test(message)) return t("auth.err.mail");
   if (message.includes("Invalid login credentials")) return t("auth.err.credentials");
   if (message.includes("Email not confirmed")) return t("auth.err.notConfirmed");
   if (message.includes("User already registered")) return t("auth.err.exists");
