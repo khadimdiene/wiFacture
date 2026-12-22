@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Figtree } from "next/font/google";
 import "./globals.css";
 import { PwaRegister } from "@/components/pwa/InstallApp";
+import { THEME_BOOT_SCRIPT } from "@/lib/theme-boot";
 
 // Une seule famille, ronde et très lisible sur téléphone, comme les angles arrondis du logo.
 const body = Figtree({
@@ -35,7 +36,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="fr" className={`${body.variable} h-full antialiased`}>
+    <html lang="fr" className={`${body.variable} h-full antialiased`} suppressHydrationWarning>
+      <head>
+        {/* Mode sombre choisi : appliqué avant l'affichage (pas de flash blanc). */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
+      </head>
       <body className="min-h-full flex flex-col font-sans text-ink">
         {children}
         <PwaRegister />

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { ThemeSwitchRow } from "./ThemeToggle";
 import { LayoutDashboard, MonitorSmartphone, Box, FileText, LayoutGrid, Lock, X, LogOut, ShieldAlert, Headset } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useOrg } from "@/lib/org-context";
@@ -153,6 +154,7 @@ export function MobileNav() {
             })}
 
             <div className="grid grid-cols-2 gap-2.5 px-5 pb-6 pt-2">
+              <ThemeSwitchRow className="col-span-2" />
               {isSuperAdmin && (
                 <Link href={pending > 0 ? "/admin?vue=support" : "/admin"} className="col-span-2 flex items-center justify-center gap-2 rounded-xl bg-sky-900 py-3 text-sm font-semibold text-white">
                   <ShieldAlert className="h-4 w-4" /> Administration de la plateforme

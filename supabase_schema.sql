@@ -351,6 +351,14 @@ alter table public.stores  add column if not exists location text;
 alter table public.stores  add column if not exists created_at timestamptz default now();
 alter table public.company_settings add column if not exists logo_url text;
 alter table public.company_settings add column if not exists rccm text;
+-- Couleur des factures (#rrggbb), choisie dans Paramètres ; vide = couleur reprise du logo.
+alter table public.company_settings add column if not exists brand_color text;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'company_settings_brand_color_hex') then
+    alter table public.company_settings add constraint company_settings_brand_color_hex
+      check (brand_color is null or brand_color ~ '^#[0-9a-fA-F]{6}$');
+  end if;
+end $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 5. organization_id SUR TOUTES LES TABLES MÉTIER + unicité par entreprise

@@ -6,6 +6,7 @@ import { useOrg } from "@/lib/org-context";
 import { titleForPath } from "./nav";
 import { PlanBadge } from "./PlanBadge";
 import { NotificationBell } from "./NotificationBell";
+import { ThemeToggle } from "./ThemeToggle";
 
 /** Sélecteur de boutique : visible dès qu'il y a plus d'une boutique. */
 export function StoreSwitcher({ compact = false }: { compact?: boolean }) {
@@ -101,6 +102,7 @@ export function Topbar() {
           <OrgSwitcher />
           <StoreSwitcher />
           <PlanBadge />
+          <ThemeToggle />
           <NotificationBell />
         </div>
       </div>

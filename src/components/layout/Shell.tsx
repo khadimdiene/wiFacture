@@ -13,6 +13,7 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { InstallAppBanner } from "@/components/pwa/InstallApp";
 import { TrialEndedModal } from "@/components/billing/TrialEndedModal";
+import { useAppTheme } from "@/lib/theme";
 
 export function Shell({ children }: { children: React.ReactNode }) {
   return (
@@ -26,6 +27,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
 function ShellInner({ children }: { children: React.ReactNode }) {
   const { loading, error } = useOrg();
+  useAppTheme();
 
   if (loading) {
     return (

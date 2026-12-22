@@ -6,16 +6,8 @@ import { formatCurrency, formatDate } from "@/lib/utils";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { supabase } from "@/lib/supabase";
 import { useOrg } from "@/lib/org-context";
-
-interface CompanySettings {
-  legal_name?: string | null;
-  logo_url?: string | null;
-  social_address?: string | null;
-  email?: string | null;
-  pro_phone?: string | null;
-  ninea?: string | null;
-  rccm?: string | null;
-}
+import { useCompanySettings, useInvoiceColor } from "@/lib/company";
+import { readableOnWhite, tint } from "@/lib/brand-color";
 
 interface InvoicePreviewProps {
   invoice: Partial<Invoice> & { documentType?: string };
@@ -31,16 +23,11 @@ export const A4_WIDTH = 794;
  */
 export function InvoicePreview({ invoice, client }: InvoicePreviewProps) {
   const { org } = useOrg();
-  const [company, setCompany] = useState<CompanySettings | null>(null);
+  const { company } = useCompanySettings(org?.id);
   const [fetchedClient, setFetchedClient] = useState<Client | null>(null);
-
-  useEffect(() => {
-    let q = supabase.from("company_settings").select("*");
-    if (org?.id) q = q.eq("organization_id", org.id);
-    q.limit(1).maybeSingle().then(({ data }) => {
-      if (data) setCompany(data as CompanySettings);
-    });
-  }, [org?.id]);
+  // Couleur de l'entreprise (Paramètres → Couleur des factures, ou couleur du logo).
+  const color = useInvoiceColor(company);
+  const ink = readableOnWhite(color);
 
   // Fiche du client quand la page ne la fournit pas (page de la facture).
   useEffect(() => {
@@ -61,12 +48,12 @@ export function InvoicePreview({ invoice, client }: InvoicePreviewProps) {
   const companyName = company?.legal_name || org?.name || "WiFacture";
 
   return (
-    <div className="relative flex min-h-[1060px] w-full flex-col bg-white px-12 pb-10 pt-12 text-[15px] text-gray-900 [print-color-adjust:exact] [-webkit-print-color-adjust:exact]">
-      <div className="absolute left-0 top-0 h-2 w-full bg-sky-600" />
+    <div className="paper relative flex min-h-[1060px] w-full flex-col bg-white px-12 pb-10 pt-12 text-[15px] text-gray-900 [print-color-adjust:exact] [-webkit-print-color-adjust:exact]">
+      <div className="absolute left-0 top-0 h-2 w-full" style={{ backgroundColor: color }} />
 
       <div className="flex items-start justify-between gap-6 border-b border-gray-100 pb-8">
         <div>
-          <h2 className="text-3xl font-bold tracking-tight text-gray-900">{title}</h2>
+          <h2 className="text-3xl font-bold tracking-tight" style={{ color: ink }}>{title}</h2>
           <p className="mt-2 font-medium text-gray-500">
             N° <span className="text-gray-900">{invoice.reference || "Brouillon"}</span>
           </p>
@@ -76,7 +63,7 @@ export function InvoicePreview({ invoice, client }: InvoicePreviewProps) {
             // eslint-disable-next-line @next/next/no-img-element
             <img src={company.logo_url} alt={companyName} crossOrigin="anonymous" className="mb-2 ml-auto h-14 object-contain" />
           ) : (
-            <p className="text-2xl font-black tracking-tight text-sky-700">{companyName}</p>
+            <p className="text-2xl font-black tracking-tight" style={{ color: ink }}>{companyName}</p>
           )}
           <div className="mt-2 space-y-0.5 text-sm text-gray-500">
             {company?.logo_url && <p className="font-semibold text-gray-800">{companyName}</p>}
@@ -116,7 +103,7 @@ export function InvoicePreview({ invoice, client }: InvoicePreviewProps) {
 
       <div className="flex-grow py-8">
         <table className="w-full text-left">
-          <thead className="border-y border-gray-200 bg-gray-50">
+          <thead className="border-y" style={{ backgroundColor: tint(color, 0.08), borderColor: tint(color, 0.3) }}>
             <tr>
               <th className="px-4 py-3 text-sm font-semibold text-gray-600">Description</th>
               <th className="w-20 px-4 py-3 text-center text-sm font-semibold text-gray-600">Qté</th>
@@ -155,7 +142,7 @@ export function InvoicePreview({ invoice, client }: InvoicePreviewProps) {
           </div>
           <div className="flex justify-between border-t border-gray-200 pt-3 text-xl font-bold text-gray-900">
             <span>Total TTC</span>
-            <span className="text-sky-700">{formatCurrency(invoice.amount || 0)}</span>
+            <span style={{ color: ink }}>{formatCurrency(invoice.amount || 0)}</span>
           </div>
         </div>
       </div>
@@ -190,8 +177,11 @@ export function FitToWidth({ width = A4_WIDTH, children, innerId }: { width?: nu
     if (!o || !i) return;
     const update = () => {
       const s = Math.min(1, o.clientWidth / width);
-      setScale(s);
-      setHeight(i.offsetHeight * s);
+      setScale((prev) => (Math.abs(prev - s) < 0.002 ? prev : s));
+      setHeight((prev) => {
+        const h = Math.round(i.offsetHeight * s);
+        return prev !== undefined && Math.abs(prev - h) < 2 ? prev : h;
+      });
     };
     update();
     const ro = new ResizeObserver(update);

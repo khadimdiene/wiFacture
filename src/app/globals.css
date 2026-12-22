@@ -51,6 +51,90 @@ body {
   color: var(--foreground);
 }
 
+/*
+ * Mode sombre (bouton lune en haut de l'écran) : les gris et les fonds clairs sont
+ * remplacés par leurs équivalents sombres. Les documents (facture, ticket : .paper)
+ * restent blancs, comme sur papier, à l'écran comme à l'impression et en PDF.
+ */
+html.dark {
+  color-scheme: dark;
+  --background: #110c18;
+  --foreground: #f2eef7;
+  --surface: #1b1524;
+  --color-gray-50: #211a2c;
+  --color-gray-100: #292136;
+  --color-gray-200: #352b44;
+  --color-gray-300: #463b57;
+  --color-gray-400: #7c7190;
+  --color-gray-500: #a197b3;
+  --color-gray-600: #bcb3cb;
+  --color-gray-700: #d3ccdf;
+  --color-gray-800: #e4dfed;
+  --color-gray-900: #f2eef7;
+  --color-gray-950: #faf8fc;
+  --color-sky-50: #2a1a3d;
+  --color-red-50: #3a1a1f;
+  --color-amber-50: #33270f;
+  --color-green-50: #13291c;
+  --color-emerald-50: #12291f;
+  --color-indigo-50: #1e1f3d;
+  --color-rose-50: #3a1a24;
+  --color-blue-50: #172338;
+  --color-orange-50: #36210f;
+  --color-wax-light: #3a2a0c;
+}
+/* Les documents gardent leurs couleurs d'origine. */
+html.dark .paper {
+  color-scheme: light;
+  --color-gray-50: oklch(98.5% 0.002 247.839);
+  --color-gray-100: oklch(96.7% 0.003 264.542);
+  --color-gray-200: oklch(92.8% 0.006 264.531);
+  --color-gray-300: oklch(87.2% 0.01 258.338);
+  --color-gray-400: oklch(70.7% 0.022 261.325);
+  --color-gray-500: oklch(55.1% 0.027 264.364);
+  --color-gray-600: oklch(44.6% 0.03 256.802);
+  --color-gray-700: oklch(37.3% 0.034 259.733);
+  --color-gray-800: oklch(27.8% 0.033 256.848);
+  --color-gray-900: oklch(21% 0.034 264.665);
+  --color-gray-950: oklch(13% 0.028 261.692);
+  --color-sky-50: #faf5ff;
+  --color-red-50: oklch(97.1% 0.013 17.38);
+  --color-amber-50: oklch(98.7% 0.022 95.277);
+  --color-green-50: oklch(98.2% 0.018 155.826);
+  --color-emerald-50: oklch(97.9% 0.021 166.113);
+  --color-indigo-50: oklch(96.2% 0.018 272.314);
+  --color-rose-50: oklch(96.9% 0.015 12.422);
+  --color-blue-50: oklch(97% 0.014 254.604);
+  --color-orange-50: oklch(98% 0.016 73.684);
+  --color-wax-light: #fef4de;
+}
+html.dark :is(.bg-white, .hover\:bg-white:hover):not(.paper, .paper *) { background-color: var(--surface); }
+html.dark .bg-white\/95:not(.paper, .paper *) { background-color: color-mix(in oklab, var(--surface) 95%, transparent); }
+html.dark :is(.ring-white):not(.paper, .paper *) { --tw-ring-color: var(--surface); }
+html.dark :is(.text-ink):not(.paper, .paper *) { color: var(--foreground); }
+html.dark :is(.border-ink):not(.paper, .paper *) { border-color: var(--foreground); }
+html.dark :is(.bg-gray-900\/50):not(.paper, .paper *) { background-color: rgb(0 0 0 / 0.6); }
+html.dark :is(.bg-sky-100):not(.paper, .paper *) { background-color: #351f4f; }
+html.dark :is(.bg-red-100):not(.paper, .paper *) { background-color: #4a1f25; }
+html.dark :is(.bg-amber-100):not(.paper, .paper *) { background-color: #45320f; }
+html.dark :is(.bg-green-100):not(.paper, .paper *) { background-color: #183a26; }
+html.dark :is(.bg-orange-100):not(.paper, .paper *) { background-color: #4a2a10; }
+html.dark :is(.bg-slate-200):not(.paper, .paper *) { background-color: #352b44; }
+html.dark :is(.border-sky-100, .border-sky-200, .border-sky-300):not(.paper, .paper *) { border-color: #4a2c6b; }
+html.dark :is(.border-red-100, .border-red-200, .border-red-300):not(.paper, .paper *) { border-color: #5c2a30; }
+html.dark :is(.border-amber-100, .border-amber-200, .border-amber-300):not(.paper, .paper *) { border-color: #5c4416; }
+html.dark :is(.border-green-100, .border-green-200, .border-emerald-200):not(.paper, .paper *) { border-color: #1f5135; }
+html.dark :is(.text-sky-600, .text-sky-700, .text-sky-800, .text-sky-900, .text-cash):not(.paper, .paper *) { color: #c99af7; }
+html.dark :is(.text-red-500, .text-red-600, .text-red-700, .text-red-800, .text-red-900):not(.paper, .paper *) { color: #f8a5ad; }
+html.dark :is(.text-amber-600, .text-amber-700, .text-amber-800, .text-amber-900):not(.paper, .paper *) { color: #f6c560; }
+html.dark :is(.text-green-600, .text-green-700, .text-green-800, .text-emerald-600, .text-emerald-700, .text-emerald-800):not(.paper, .paper *) { color: #7ee0a6; }
+html.dark :is(.text-indigo-600, .text-indigo-700, .text-indigo-800):not(.paper, .paper *) { color: #a9b1fb; }
+html.dark :is(.text-blue-600, .text-blue-700, .text-blue-800):not(.paper, .paper *) { color: #93b8fb; }
+html.dark :is(.text-orange-600, .text-orange-700, .text-orange-800):not(.paper, .paper *) { color: #f9b27a; }
+html.dark :is(.text-rose-600, .text-rose-700):not(.paper, .paper *) { color: #f9a8c0; }
+html.dark img:not(.paper, .paper *) { color-scheme: light; }
+html.dark .skeleton { background: #2a2236; }
+
 /* Empêche le défilement horizontal parasite sur téléphone */
 html,
 body {
@@ -104,8 +188,8 @@ body {
     border: 0;
   }
   table.table-cards tbody tr {
-    background: #fff;
-    border: 1px solid #e5e7eb;
+    background: var(--surface, #fff);
+    border: 1px solid var(--color-gray-200, #e5e7eb);
     border-radius: 0.875rem;
     padding: 0.5rem 0.875rem;
   }
@@ -120,13 +204,13 @@ body {
     min-height: 2rem;
   }
   table.table-cards tbody td + td {
-    border-top: 1px dashed #eef0f4 !important;
+    border-top: 1px dashed var(--color-gray-100, #eef0f4) !important;
   }
   table.table-cards tbody td::before {
     content: attr(data-label);
     font-size: 0.75rem;
     font-weight: 600;
-    color: #6b7280;
+    color: var(--color-gray-500, #6b7280);
     text-align: left;
     flex-shrink: 0;
   }

@@ -11,6 +11,8 @@ import { paymentConfig, paymentStatus, startCheckout, type PaymentConfig, type P
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { BRAND_PRESETS, DEFAULT_BRAND, extractLogoColor, isHexColor, readableOnWhite, tint } from "@/lib/brand-color";
+import { companyChanged } from "@/lib/company";
 
 const TABS = [
   { id: "company", label: "Entreprise", icon: Building },
@@ -68,7 +70,7 @@ function SettingsContent() {
 
 /* ─────────────── Entreprise ─────────────── */
 
-const emptyCompany = { legal_name: "", logo_url: "", ninea: "", rccm: "", social_address: "", email: "", pro_phone: "", region: "Dakar", currency: "XOF" };
+const emptyCompany = { legal_name: "", logo_url: "", ninea: "", rccm: "", social_address: "", email: "", pro_phone: "", region: "Dakar", currency: "XOF", brand_color: "" };
 
 function CompanyTab() {
   const { org, isAdmin, refresh } = useOrg();
@@ -111,16 +113,29 @@ function CompanyTab() {
     const { data, error: err } = await supabase.storage.from("logos").upload(`${org.id}/logo_${Date.now()}.${ext}`, file, { upsert: true });
     setUploading(false);
     if (err || !data) return setError(friendlyError(err?.message));
-    set("logo_url", supabase.storage.from("logos").getPublicUrl(data.path).data.publicUrl);
+    const url = supabase.storage.from("logos").getPublicUrl(data.path).data.publicUrl;
+    set("logo_url", url);
+    // Nouveau logo : les factures prennent sa couleur (modifiable ci-dessous).
+    const hex = await extractLogoColor(url);
+    if (hex) set("brand_color", hex);
   };
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setError("");
-    const { error: err } = settingsId
-      ? await supabase.from("company_settings").update(form).eq("id", settingsId)
-      : await supabase.from("company_settings").insert(form);
+    const payload = { ...form, brand_color: isHexColor(form.brand_color) ? form.brand_color : null };
+    const write = (p: Partial<typeof payload>) =>
+      settingsId ? supabase.from("company_settings").update(p).eq("id", settingsId) : supabase.from("company_settings").insert(p);
+    let { error: err } = await write(payload);
+    // Base pas encore mise à jour (colonne brand_color absente) : on enregistre le reste.
+    if (err && /brand_color/.test(err.message)) {
+      const { brand_color: _omit, ...rest } = payload;
+      void _omit;
+      ({ error: err } = await write(rest));
+      if (!err) setError("Informations enregistrées. La couleur des factures sera disponible après la mise à jour de la base de données.");
+    }
+    companyChanged();
     if (!err && org && form.legal_name && form.legal_name !== org.name) {
       await supabase.from("organizations").update({ name: form.legal_name }).eq("id", org.id);
       refresh();
@@ -157,6 +172,13 @@ function CompanyTab() {
           </div>
         )}
       </div>
+
+      <InvoiceColorPicker
+        value={form.brand_color}
+        logoUrl={form.logo_url}
+        disabled={!isAdmin}
+        onChange={(v) => set("brand_color", v)}
+      />
 
       <fieldset disabled={!isAdmin} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label="Nom de l'entreprise" className="sm:col-span-2">
@@ -209,6 +231,79 @@ function CompanyTab() {
         <p className="text-sm text-gray-500">Seul le propriétaire ou un administrateur peut modifier ces informations.</p>
       )}
     </form>
+  );
+}
+
+/** Couleur des factures : celle du logo, une couleur proposée ou une couleur au choix. */
+function InvoiceColorPicker({ value, logoUrl, disabled, onChange }: { value: string; logoUrl: string; disabled: boolean; onChange: (v: string) => void }) {
+  const [logoHex, setLogoHex] = useState<{ url: string; hex: string | null } | null>(null);
+  useEffect(() => {
+    if (!logoUrl) return;
+    let alive = true;
+    extractLogoColor(logoUrl).then((hex) => alive && setLogoHex({ url: logoUrl, hex }));
+    return () => {
+      alive = false;
+    };
+  }, [logoUrl]);
+  const fromLogo = logoUrl && logoHex?.url === logoUrl ? logoHex.hex : null;
+  const shown = isHexColor(value) ? value : fromLogo ?? DEFAULT_BRAND;
+  const options = [...(fromLogo ? [{ hex: fromLogo, label: "Couleur du logo" }] : []), ...BRAND_PRESETS.filter((p) => p.hex !== fromLogo)];
+
+  return (
+    <section className="space-y-3 rounded-2xl border border-gray-200 p-4" aria-labelledby="invoice-color">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 id="invoice-color" className="font-display font-bold text-ink">Couleur des factures</h3>
+          <p className="text-sm text-gray-500">
+            {logoUrl ? "Reprise de votre logo par défaut. Choisissez-en une autre si vous préférez." : "Ajoutez votre logo pour reprendre sa couleur, ou choisissez-en une."}
+          </p>
+        </div>
+        {/* Aperçu de l'en-tête de facture */}
+        <div className="paper w-40 overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm" aria-hidden>
+          <div className="h-1.5" style={{ backgroundColor: shown }} />
+          <div className="flex items-center justify-between px-2.5 pt-2">
+            <span className="text-[11px] font-bold" style={{ color: readableOnWhite(shown) }}>FACTURE</span>
+            <span className="h-1.5 w-8 rounded bg-gray-200" />
+          </div>
+          <div className="mx-2.5 mt-2 h-2.5 rounded-sm" style={{ backgroundColor: tint(shown, 0.12) }} />
+          <div className="mx-2.5 my-2 flex justify-end">
+            <span className="text-[10px] font-bold" style={{ color: readableOnWhite(shown) }}>125 000 F</span>
+          </div>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Couleur des factures">
+        {options.map((o) => {
+          const active = shown.toLowerCase() === o.hex.toLowerCase();
+          return (
+            <button
+              key={o.hex + o.label}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              disabled={disabled}
+              title={o.label}
+              aria-label={o.label}
+              onClick={() => onChange(o.label === "Couleur du logo" ? "" : o.hex)}
+              className={`flex h-10 items-center gap-2 rounded-full border pl-1 pr-3 text-xs font-semibold disabled:opacity-60 ${active ? "border-ink ring-2 ring-ink/15" : "border-gray-200"}`}
+            >
+              <span className="h-8 w-8 rounded-full" style={{ backgroundColor: o.hex }} />
+              {o.label === "Couleur du logo" ? "Logo" : active ? <Check className="h-3.5 w-3.5" /> : null}
+            </button>
+          );
+        })}
+        <label className={`flex h-10 cursor-pointer items-center gap-2 rounded-full border border-dashed border-gray-300 pl-1 pr-3 text-xs font-semibold text-gray-600 ${disabled ? "pointer-events-none opacity-60" : ""}`}>
+          <input
+            type="color"
+            value={shown}
+            disabled={disabled}
+            onChange={(e) => onChange(e.target.value)}
+            className="h-8 w-8 cursor-pointer rounded-full border-0 bg-transparent p-0"
+            aria-label="Autre couleur"
+          />
+          Autre
+        </label>
+      </div>
+    </section>
   );
 }
 

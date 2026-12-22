@@ -7,12 +7,16 @@ import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Select } from "@/components/ui/Select";
 import { DatePicker } from "@/components/ui/DatePicker";
-import { Plus, Trash2, Save, Send, Eye, EyeOff, AlertTriangle, Download, Share2, Mail } from "lucide-react";
+import { Plus, Trash2, Send, Eye, EyeOff, AlertTriangle, Printer, Palette } from "lucide-react";
+import Link from "next/link";
+import { ProductNameField, type CatalogProduct } from "@/components/invoices/ProductNameField";
+import { useCompanySettings } from "@/lib/company";
+import { printHtml } from "@/lib/print";
 import { formatCurrency } from "@/lib/utils";
 import { format } from "date-fns";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-import { friendlyError } from "@/lib/org-context";
+import { friendlyError, useOrg } from "@/lib/org-context";
 import { useToast } from "@/components/ui/Toast";
 
 export interface InvoiceItem {
@@ -26,6 +30,9 @@ export interface InvoiceItem {
 export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
   const toast = useToast();
   const router = useRouter();
+  const { org, currentStore } = useOrg();
+  const { company, ready: companyReady } = useCompanySettings(org?.id);
+  const [products, setProducts] = useState<CatalogProduct[]>([]);
   
   const [clients, setClients] = useState<any[]>([]);
   const [clientId, setClientId] = useState(initialData?.clientId || "");
@@ -33,7 +40,6 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
   const [date, setDate] = useState<Date | undefined>(initialData?.date ? new Date(initialData.date) : new Date());
   const [dueDate, setDueDate] = useState<Date | undefined>(initialData?.dueDate ? new Date(initialData.dueDate) : undefined);
   const [reference, setReference] = useState(initialData?.reference || `INV-${Date.now().toString().slice(-6)}`);
-  const [currency, setCurrency] = useState("XOF");
   const [items, setItems] = useState<InvoiceItem[]>(initialData?.items || []);
   
   const [showPreviewMobile, setShowPreviewMobile] = useState(false);
@@ -41,7 +47,6 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
   const [showUnsavedModal, setShowUnsavedModal] = useState(false);
   const [pendingNavigation, setPendingNavigation] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [activeTab, setActiveTab] = useState("Standard");
 
   useEffect(() => {
     const fetchClients = async () => {
@@ -50,6 +55,23 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
     };
     fetchClients();
   }, []);
+
+  // Produits du stock, proposés dans le champ « Nom de l'article ».
+  useEffect(() => {
+    let q = supabase.from("products").select("id, name, price, stock, track_stock, category, store_id").eq("is_active", true).order("name").limit(1000);
+    if (currentStore?.id) q = q.eq("store_id", currentStore.id);
+    q.then(({ data }) => {
+      const seen = new Set<string>();
+      const list: CatalogProduct[] = [];
+      for (const p of (data ?? []) as (CatalogProduct & { store_id: string })[]) {
+        const key = p.name.trim().toLowerCase() + "|" + p.price;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        list.push({ ...p, price: Number(p.price) || 0 });
+      }
+      setProducts(list);
+    });
+  }, [currentStore?.id]);
 
   useEffect(() => {
     if (clientId || dueDate || items.length > 0) setIsDirty(true);
@@ -91,6 +113,16 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
 
   const handleRemoveItem = (id: string) => {
     setItems(items.filter(item => item.id !== id));
+  };
+
+  const pickProduct = (id: string, p: CatalogProduct) => {
+    setItems((list) =>
+      list.map((item) =>
+        item.id === id
+          ? { ...item, description: p.name, unitPrice: p.price, quantity: item.quantity || 1, total: Math.round((item.quantity || 1) * p.price) }
+          : item,
+      ),
+    );
   };
 
   const handleItemChange = (id: string, field: keyof InvoiceItem, value: string | number) => {
@@ -171,26 +203,13 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
     documentType
   };
 
-  const generatePDF = async () => {
-    // La page A4 elle-même (sans la réduction appliquée à l'écran).
-    const element = document.getElementById("invoice-preview-container")?.firstElementChild as HTMLElement | null;
-    if (!element) return;
-    const html2pdf = (await import("html2pdf.js")).default;
-    const opt: any = {
-      margin:       0.5,
-      filename:     `${documentType.toLowerCase()}-${reference}.pdf`,
-      image:        { type: 'jpeg', quality: 0.98 },
-      html2canvas:  { scale: 2 },
-      jsPDF:        { unit: 'in', format: 'a4', orientation: 'portrait' }
-    };
-    html2pdf().set(opt).from(element).save();
+  // Imprime uniquement la feuille A4 (et non toute la page de l'application).
+  const printPreview = () => {
+    const el = document.getElementById("invoice-preview-container")?.firstElementChild as HTMLElement | null;
+    if (el) printHtml(el.outerHTML, "a4");
   };
 
-  const shareWhatsApp = () => {
-    const text = `Bonjour,\n\nVoici le lien vers votre ${documentType.toLowerCase()} ${reference} d'un montant de ${formatCurrency(totalAmount)}.\n\nMerci de votre confiance.`;
-    const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
-    window.open(url, "_blank");
-  };
+  const needsBranding = companyReady && !company?.logo_url && !company?.brand_color;
 
   return (
     <div className="flex flex-col lg:flex-row gap-6 lg:h-[calc(100vh-140px)]">
@@ -240,27 +259,26 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
             </div>
           </div>
 
-          {/* Type of document & Tabs (Standard, Split, Recurring) */}
-          <div className="flex items-center justify-between mb-2">
-            <div className="flex p-1 bg-gray-100 rounded-lg">
-              {['Standard', 'Split', 'Recurring'].map(tab => (
-                <button
-                  key={tab}
-                  type="button"
-                  className={`px-4 py-1.5 text-sm font-medium rounded-md transition-all ${activeTab === tab ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
-                  onClick={() => setActiveTab(tab)}
-                >
-                  {tab}
-                </button>
-              ))}
-            </div>
-            
-            <Select value={documentType} onChange={(e) => setDocumentType(e.target.value)} className="w-40 h-9 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <Label htmlFor="doc-type" className="text-sm text-gray-500">Type de document</Label>
+            <Select id="doc-type" value={documentType} onChange={(e) => setDocumentType(e.target.value)} className="h-9 w-auto min-w-[11rem] text-sm">
               <option value="Facture">Facture</option>
               <option value="Devis">Devis</option>
               <option value="Bon de commande">Bon de commande</option>
             </Select>
           </div>
+          {needsBranding && (
+            <Link
+              href="/settings?tab=company"
+              className="mt-3 flex items-center gap-3 rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900"
+            >
+              <Palette className="h-5 w-5 shrink-0 text-sky-700" />
+              <span className="min-w-0 flex-1">
+                <b>Personnalisez vos factures</b> : ajoutez votre logo, elles prendront sa couleur. Vous pouvez aussi choisir une couleur.
+              </span>
+              <span className="shrink-0 font-semibold underline">Paramètres</span>
+            </Link>
+          )}
         </div>
 
         <div className="p-6 overflow-y-auto flex-grow space-y-8 scrollbar-thin scrollbar-thumb-gray-200">
@@ -303,13 +321,7 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-gray-900">Articles / Services</h3>
-              <div className="w-40">
-                <Select value={currency} onChange={(e) => setCurrency(e.target.value)} className="h-9 text-sm">
-                  <option value="XOF">XOF (Franc CFA)</option>
-                  <option value="EUR">EUR (Euro)</option>
-                  <option value="USD">USD (Dollar)</option>
-                </Select>
-              </div>
+              {products.length > 0 && <span className="text-xs text-gray-500">{products.length} produit{products.length > 1 ? "s" : ""} du stock</span>}
             </div>
             
             <div className="space-y-4">
@@ -318,8 +330,10 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
                   <div className="flex justify-between items-center">
                     <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Article {index + 1}</span>
                     <button 
+                      type="button"
                       onClick={() => handleRemoveItem(item.id)}
                       className="text-gray-400 hover:text-red-500 transition-colors"
+                      aria-label={`Retirer l'article ${index + 1}`}
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -327,10 +341,11 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
                   
                   <div className="space-y-1.5">
                     <Label className="text-xs text-gray-500">Nom de l'article</Label>
-                    <Input 
-                      placeholder="Ex: Création de site web..." 
+                    <ProductNameField
                       value={item.description}
-                      onChange={(e) => handleItemChange(item.id, "description", e.target.value)}
+                      products={products}
+                      onChange={(v) => handleItemChange(item.id, "description", v)}
+                      onPick={(p) => pickProduct(item.id, p)}
                     />
                   </div>
                   <div className="grid grid-cols-3 gap-4">
@@ -380,16 +395,9 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
         
         {/* Action Buttons Header */}
         <div className="flex items-center justify-between mb-4 bg-white p-4 rounded-xl border border-gray-200 shadow-sm flex-wrap gap-2">
-          <div className="flex items-center gap-2">
-              <div className="flex items-center gap-2">
-                <Button variant="outline" size="sm" className="gap-2 bg-white hidden sm:flex">
-                  <Mail className="h-4 w-4" /> Email
-                </Button>
-                <Button variant="outline" size="sm" className="gap-2 bg-white" onClick={() => window.print()}>
-                  <Download className="h-4 w-4" /> PDF
-                </Button>
-              </div>
-          </div>
+          <Button variant="outline" size="sm" className="gap-2 bg-white" onClick={printPreview}>
+            <Printer className="h-4 w-4" /> Imprimer
+          </Button>
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" className="h-8 text-xs font-medium" onClick={() => saveInvoice("brouillon")} disabled={isSaving}>
               Enregistrer Brouillon
@@ -401,7 +409,7 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
         </div>
 
         {/* Real-time Preview */}
-        <div className="flex-grow overflow-y-auto scrollbar-thin scrollbar-thumb-gray-300 rounded-xl border border-gray-200 bg-gray-50 shadow-sm p-4 sm:p-6">
+        <div className="flex-grow overflow-y-auto [scrollbar-gutter:stable] scrollbar-thin scrollbar-thumb-gray-300 rounded-xl border border-gray-200 bg-gray-50 shadow-sm p-4 sm:p-6">
           <div className="overflow-hidden rounded-lg shadow-sm">
             <FitToWidth innerId="invoice-preview-container">
               <InvoicePreview invoice={invoiceData} client={selectedClient} />
