@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/Label";
 import { Modal } from "@/components/ui/Modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { Plus, Search, Edit2, Trash2, Repeat, CheckCircle, Smartphone } from "lucide-react";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate, currencySymbol } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { useToast } from "@/components/ui/Toast";
 import { friendlyError } from "@/lib/org-context";
@@ -201,7 +201,7 @@ export function CessionList() {
           </div>
           
           <div className="space-y-1.5">
-            <Label htmlFor="payment">Montant du versement (FCFA)</Label>
+            <Label htmlFor="payment">Montant du versement ({currencySymbol()})</Label>
             <Input 
               id="payment" 
               type="number" 
@@ -372,7 +372,7 @@ export function CessionList() {
               <Input id="quantity" type="number" min="1" required value={formData.quantity} onChange={e => setFormData({ ...formData, quantity: Number(e.target.value) })} />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="unit_price">Prix Unitaire (FCFA)</Label>
+              <Label htmlFor="unit_price">Prix unitaire ({currencySymbol()})</Label>
               <Input id="unit_price" type="number" min="0" required value={formData.unit_price} onChange={e => setFormData({ ...formData, unit_price: Number(e.target.value) })} />
             </div>
           </div>

@@ -2,6 +2,7 @@
 
 import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { CheckCircle2, AlertCircle, Info, WifiOff } from "lucide-react";
+import { readLang, translate } from "@/lib/i18n";
 
 type Tone = "success" | "error" | "info" | "offline";
 interface ToastItem {
@@ -37,14 +38,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       if (Date.now() - last < 8000) return;
       last = Date.now();
       toast(
-        navigator.onLine
-          ? "Une action n'a pas abouti. Réessayez ; si le problème continue, contactez le support."
-          : "Pas de connexion internet : l'action n'a pas été enregistrée.",
+        translate(readLang(), navigator.onLine ? "toast.failed" : "toast.noNet"),
         "error",
       );
     };
-    const onOffline = () => toast("Vous êtes hors ligne : vos changements ne seront pas enregistrés tant que la connexion n'est pas revenue.", "offline");
-    const onOnline = () => toast("Connexion rétablie");
+    const onOffline = () => toast(translate(readLang(), "toast.offline"), "offline");
+    const onOnline = () => toast(translate(readLang(), "toast.online"));
     window.addEventListener("unhandledrejection", onRejection);
     window.addEventListener("offline", onOffline);
     window.addEventListener("online", onOnline);

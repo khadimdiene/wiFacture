@@ -4,6 +4,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { MODULE_MIN_PLAN, ROLE_MODULES, type ModuleKey, type PlanCode } from "@/lib/plans";
+import { getActiveCurrency, setActiveCurrency, setActiveLocale } from "@/lib/currency";
+import { readLang } from "@/lib/i18n";
 
 export interface Store {
   id: string;
@@ -42,6 +44,8 @@ export interface OrgContextValue {
   organizations: { id: string; name: string; role: string }[];
   role: string;
   plan: PlanRow | null;
+  /** Devise de l'entreprise (code ISO : XOF, GNF, GMD…) */
+  currency: string;
   usage: { stores: number; users: number; products: number; invoices_month: number };
   stores: Store[];
   currentStore: Store | null;
@@ -66,6 +70,7 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
   const [ctx, setCtx] = useState<any>(null);
   const [stores, setStores] = useState<Store[]>([]);
   const [storeId, setStoreId] = useState<string | null>(null);
+  const [currency, setCurrency] = useState("XOF");
 
   const load = useCallback(async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -95,6 +100,14 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
       setLoading(false);
       return;
     }
+    // Devise de l'entreprise et langue de l'appareil : appliquées avant l'affichage des montants.
+    setActiveLocale(readLang());
+    const orgId = context?.organization?.id as string | undefined;
+    if (orgId) {
+      const { data: cs } = await supabase.from("company_settings").select("currency").eq("organization_id", orgId).limit(1).maybeSingle();
+      setActiveCurrency((cs as { currency?: string } | null)?.currency);
+    }
+    setCurrency(getActiveCurrency());
     setCtx(context);
     // Un caissier rattaché à une boutique ne voit que celle-ci.
     const forced = context?.store_id as string | null;
@@ -144,6 +157,7 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
       organizations: ctx?.organizations ?? [],
       role,
       plan,
+      currency,
       usage: ctx?.usage ?? { stores: 0, users: 0, products: 0, invoices_month: 0 },
       stores,
       currentStore,
@@ -164,7 +178,7 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
         router.push("/menu");
       },
     };
-  }, [ctx, stores, storeId, loading, error, load, router]);
+  }, [ctx, stores, storeId, currency, loading, error, load, router]);
 
   return <OrgContext.Provider value={value}>{children}</OrgContext.Provider>;
 }

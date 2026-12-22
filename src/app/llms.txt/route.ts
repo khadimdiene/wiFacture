@@ -19,7 +19,7 @@ export function GET() {
 
 > ${SUMMARY}
 
-${PLATFORM_NAME} (« ${TAGLINE} ») est édité par ${LEGAL_ENTITY.name}, à Dakar (Sénégal). Il s'utilise dans le navigateur d'un téléphone Android ou iPhone, d'une tablette ou d'un ordinateur, et s'installe comme une application. Langue : français. Monnaie : franc CFA (FCFA / XOF).
+${PLATFORM_NAME} (« ${TAGLINE} ») est édité par ${LEGAL_ENTITY.name}, à Dakar (Sénégal). Il s'utilise dans le navigateur d'un téléphone Android ou iPhone, d'une tablette ou d'un ordinateur, et s'installe comme une application. Langues : français, anglais (en cours). Monnaie : franc CFA (XOF, XAF) par défaut ; chaque entreprise peut choisir sa devise (franc guinéen, dalasi, ouguiya, naira, cedi, euro, dollar…).
 
 ## Fonctions
 - Facturation : factures et devis en FCFA avec logo, couleur, NINEA et RCCM ; envoi par WhatsApp, email ou PDF ; suivi des factures payées et en retard.

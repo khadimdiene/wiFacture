@@ -38,7 +38,7 @@ export const KEYWORDS = [
   "commerçant",
 ];
 
-export const COUNTRIES = ["Sénégal", "Côte d'Ivoire", "Mali", "Burkina Faso", "Bénin", "Togo", "Niger", "Guinée", "Gambie", "Mauritanie"];
+export const COUNTRIES = ["Sénégal", "Côte d'Ivoire", "Mali", "Burkina Faso", "Bénin", "Togo", "Niger", "Guinée-Bissau", "Guinée", "Gambie", "Mauritanie", "Cameroun", "Gabon", "Congo", "Tchad", "RD Congo", "Maroc"];
 
 export interface Solution {
   slug: string;
@@ -139,7 +139,7 @@ export const SOLUTIONS: Solution[] = [
     faq: [
       ["Qu'est-ce qu'un logiciel de gestion commerciale ?", "C'est l'outil qui suit le cycle de vente d'une entreprise : devis, commandes, factures, encaissements, stock et clients. WURE réunit tout cela et y ajoute la caisse."],
       ["WURE remplace-t-il un logiciel de comptabilité ?", "WURE tient le journal des ventes et des achats et prépare les chiffres pour votre comptable. Vous restez responsable de vos déclarations fiscales."],
-      ["Puis-je l'utiliser hors du Sénégal ?", "Oui. WURE est utilisé dans les pays de la zone FCFA : Côte d'Ivoire, Mali, Burkina Faso, Bénin, Togo, Niger et au-delà."],
+      ["Puis-je l'utiliser hors du Sénégal ?", "Oui. WURE fonctionne dans toute l'UEMOA (Côte d'Ivoire, Mali, Burkina Faso, Bénin, Togo, Niger, Guinée-Bissau), en zone CEMAC (Cameroun, Gabon, Congo, Tchad), en Guinée, en Gambie, en Mauritanie et au-delà. Chaque entreprise choisit sa devise : franc CFA, franc guinéen, dalasi, ouguiya, naira, cedi, euro, dollar…"],
     ],
   },
   {
@@ -217,7 +217,7 @@ export function softwareLd() {
     applicationSubCategory: "Logiciel de facturation, de caisse et de gestion de stock",
     operatingSystem: "Android, iOS, Windows, macOS (navigateur web)",
     inLanguage: "fr",
-    countriesSupported: "SN, CI, ML, BF, BJ, TG, NE, GN, GM, MR",
+    countriesSupported: "SN, CI, ML, BF, BJ, TG, NE, GW, GN, GM, MR, CM, GA, CG, TD, CD, MA",
     featureList: [
       "Factures et devis en FCFA avec logo",
       "Caisse enregistreuse sur téléphone",

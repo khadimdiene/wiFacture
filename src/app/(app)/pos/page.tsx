@@ -52,7 +52,8 @@ function matches(p: Product, query: string) {
 }
 
 const NO_CATEGORY = "Autres produits";
-const fmtF = (n: number) => `${Number(n).toLocaleString("fr-FR").replace(/ | /g, " ")} F`;
+// Ticket de caisse : montant dans la devise de l'entreprise.
+const fmtF = (n: number) => formatCurrency(Number(n));
 
 interface CartLine {
   product: Product;

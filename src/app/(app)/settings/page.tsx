@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/Input";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { BRAND_PRESETS, DEFAULT_BRAND, extractLogoColor, isHexColor, readableOnWhite, tint } from "@/lib/brand-color";
 import { companyChanged } from "@/lib/company";
+import { COUNTRY_GROUPS, CURRENCIES, countryByCode, setActiveCurrency } from "@/lib/currency";
 
 const TABS = [
   { id: "company", label: "Entreprise", icon: Building },
@@ -70,7 +71,7 @@ function SettingsContent() {
 
 /* ─────────────── Entreprise ─────────────── */
 
-const emptyCompany = { legal_name: "", logo_url: "", ninea: "", rccm: "", social_address: "", email: "", pro_phone: "", region: "Dakar", currency: "XOF", brand_color: "" };
+const emptyCompany = { legal_name: "", logo_url: "", ninea: "", rccm: "", social_address: "", email: "", pro_phone: "", country: "SN", region: "Dakar", currency: "XOF", brand_color: "" };
 
 function CompanyTab() {
   const { org, isAdmin, refresh } = useOrg();
@@ -128,13 +129,15 @@ function CompanyTab() {
     const write = (p: Partial<typeof payload>) =>
       settingsId ? supabase.from("company_settings").update(p).eq("id", settingsId) : supabase.from("company_settings").insert(p);
     let { error: err } = await write(payload);
-    // Base pas encore mise à jour (colonne brand_color absente) : on enregistre le reste.
-    if (err && /brand_color/.test(err.message)) {
-      const { brand_color: _omit, ...rest } = payload;
-      void _omit;
+    // Base pas encore mise à jour (colonnes brand_color / country absentes) : on enregistre le reste.
+    if (err && /brand_color|country/.test(err.message)) {
+      const { brand_color: _color, country: _country, ...rest } = payload;
+      void _color;
+      void _country;
       ({ error: err } = await write(rest));
-      if (!err) setError("Informations enregistrées. La couleur des factures sera disponible après la mise à jour de la base de données.");
+      if (!err) setError("Informations enregistrées. Le pays et la couleur des factures seront gardés après la mise à jour de la base de données.");
     }
+    setActiveCurrency(form.currency);
     companyChanged();
     if (!err && org && form.legal_name && form.legal_name !== org.name) {
       const { error: nameErr } = await supabase.from("organizations").update({ name: form.legal_name }).eq("id", org.id);
@@ -143,6 +146,7 @@ function CompanyTab() {
     }
     setSaving(false);
     if (err) return setError(friendlyError(err.message));
+    refresh();
     setSaved(true);
   };
 
@@ -185,10 +189,10 @@ function CompanyTab() {
         <Field label="Nom de l'entreprise" className="sm:col-span-2">
           <Input value={form.legal_name} onChange={(e) => set("legal_name", e.target.value)} />
         </Field>
-        <Field label="NINEA">
+        <Field label="NINEA / N° fiscal">
           <Input value={form.ninea} onChange={(e) => set("ninea", e.target.value)} />
         </Field>
-        <Field label="RCCM">
+        <Field label="RCCM / Registre du commerce">
           <Input value={form.rccm} onChange={(e) => set("rccm", e.target.value)} />
         </Field>
         <Field label="Adresse" className="sm:col-span-2">
@@ -200,19 +204,46 @@ function CompanyTab() {
         <Field label="Téléphone">
           <Input type="tel" value={form.pro_phone} onChange={(e) => set("pro_phone", e.target.value)} />
         </Field>
-        <Field label="Ville">
-          <select value={form.region} onChange={(e) => set("region", e.target.value)} className="h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm">
-            {["Dakar", "Thiès", "Saint-Louis", "Touba", "Ziguinchor", "Kaolack", "Abidjan", "Bamako", "Lomé", "Cotonou", "Ouagadougou"].map((r) => (
-              <option key={r}>{r}</option>
+        <Field label="Pays">
+          <select
+            value={form.country}
+            onChange={(e) => {
+              const c = countryByCode(e.target.value);
+              setForm((f) => ({
+                ...f,
+                country: e.target.value,
+                // Nouveau pays : sa monnaie et sa capitale sont proposées (modifiables).
+                currency: c?.currency ?? f.currency,
+                region: c?.cities?.includes(f.region) ? f.region : c?.cities?.[0] ?? f.region,
+              }));
+              setSaved(false);
+            }}
+            className="h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm"
+          >
+            {COUNTRY_GROUPS.map((g) => (
+              <optgroup key={g.fr} label={g.fr}>
+                {g.countries.map((c) => (
+                  <option key={c.code} value={c.code}>{c.fr}</option>
+                ))}
+              </optgroup>
             ))}
           </select>
         </Field>
-        <Field label="Devise">
+        <Field label="Ville">
+          <Input list="company-cities" value={form.region} onChange={(e) => set("region", e.target.value)} />
+          <datalist id="company-cities">
+            {(countryByCode(form.country)?.cities ?? []).map((r) => (
+              <option key={r} value={r} />
+            ))}
+          </datalist>
+        </Field>
+        <Field label="Devise des montants" className="sm:col-span-2">
           <select value={form.currency} onChange={(e) => set("currency", e.target.value)} className="h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm">
-            <option value="XOF">Franc CFA (XOF)</option>
-            <option value="EUR">Euro</option>
-            <option value="USD">Dollar US</option>
+            {CURRENCIES.map((c) => (
+              <option key={c.code} value={c.code}>{c.fr}</option>
+            ))}
           </select>
+          <p className="mt-1 text-xs text-gray-500">Factures, devis, caisse et rapports s&apos;affichent dans cette devise. Votre abonnement WURE reste en FCFA.</p>
         </Field>
       </fieldset>
 

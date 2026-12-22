@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useOrg } from "@/lib/org-context";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, currencySymbol } from "@/lib/utils";
 import { PERIOD_OPTIONS, periodStart, downloadCsv, type Period } from "@/lib/period";
 
 interface SaleRow {
@@ -73,7 +73,7 @@ export default function ReportingPage() {
 
   const exportSales = () =>
     downloadCsv(`ventes-${period}.csv`, [
-      ["Date", "Ticket", "Boutique", "Paiement", "Articles", "Total (FCFA)"],
+      ["Date", "Ticket", "Boutique", "Paiement", "Articles", `Total (${currencySymbol()})`],
       ...sales.map((s) => [
         new Date(s.created_at).toLocaleString("fr-FR"),
         s.reference,

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Plus, Search, Minus, Pencil, Trash2, AlertTriangle, Store as StoreIcon, Camera, ScanLine, X, Tags } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useOrg, friendlyError } from "@/lib/org-context";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, currencySymbol } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
@@ -443,10 +443,10 @@ export default function InventoryPage() {
             <Input id="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Sac de riz 25 kg" autoFocus />
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Prix de vente (FCFA)" id="price">
+            <Field label={`Prix de vente (${currencySymbol()})`} id="price">
               <Input id="price" type="number" inputMode="numeric" min={0} value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
             </Field>
-            <Field label="Prix d'achat (FCFA)" id="cost" hint="Facultatif">
+            <Field label={`Prix d'achat (${currencySymbol()})`} id="cost" hint="Facultatif">
               <Input id="cost" type="number" inputMode="numeric" min={0} value={form.cost_price} onChange={(e) => setForm({ ...form, cost_price: e.target.value })} />
             </Field>
           </div>

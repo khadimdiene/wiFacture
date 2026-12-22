@@ -9,14 +9,17 @@ import { titleForPath } from "./nav";
 import { PlanBadge } from "./PlanBadge";
 import { NotificationBell } from "./NotificationBell";
 import { ThemeToggle } from "./ThemeToggle";
+import { LanguageSwitch } from "@/components/ui/LanguageSwitch";
+import { useT } from "@/lib/i18n";
 
 /** Sélecteur de boutique : visible dès qu'il y a plus d'une boutique. */
 export function StoreSwitcher({ compact = false }: { compact?: boolean }) {
   const { stores, currentStore, setCurrentStoreId } = useOrg();
+  const { t } = useT();
   if (stores.length <= 1) return null;
   return (
     <label className="relative inline-flex min-w-0 items-center">
-      <span className="sr-only">Boutique active</span>
+      <span className="sr-only">{t("common.activeStore")}</span>
       <StoreIcon className="pointer-events-none absolute left-2.5 h-4 w-4 text-sky-600" />
       <select
         value={currentStore?.id ?? ""}
@@ -37,10 +40,11 @@ export function StoreSwitcher({ compact = false }: { compact?: boolean }) {
 /** Sélecteur d'entreprise : pour les utilisateurs membres de plusieurs espaces. */
 export function OrgSwitcher() {
   const { org, organizations, switchOrganization } = useOrg();
+  const { t } = useT();
   if (organizations.length <= 1 || !org) return null;
   return (
     <label className="relative inline-flex items-center">
-      <span className="sr-only">Entreprise active</span>
+      <span className="sr-only">{t("common.activeOrg")}</span>
       <Building2 className="pointer-events-none absolute left-2.5 h-4 w-4 text-sky-600" />
       <select
         value={org.id}
@@ -61,6 +65,7 @@ export function OrgSwitcher() {
 /** Retour : indispensable dans l'application installée, qui n'a pas de bouton « précédent ». */
 function BackButton() {
   const router = useRouter();
+  const { t } = useT();
   const back = () => {
     if (window.history.length > 1) router.back();
     else router.push("/menu");
@@ -69,8 +74,8 @@ function BackButton() {
     <button
       onClick={back}
       className="-ml-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-ink hover:bg-gray-100 active:bg-gray-200"
-      aria-label="Retour"
-      title="Retour"
+      aria-label={t("common.back")}
+      title={t("common.back")}
     >
       <ArrowLeft className="h-5 w-5" />
     </button>
@@ -79,15 +84,16 @@ function BackButton() {
 
 /** Retour au menu d'accueil (les modules en icônes). */
 function MenuButton() {
+  const { t } = useT();
   return (
     <Link
       href="/menu"
       className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-2 text-sm font-semibold text-ink hover:bg-gray-100"
-      aria-label="Menu des modules"
-      title="Menu des modules"
+      aria-label={t("nav.modulesMenu")}
+      title={t("nav.modulesMenu")}
     >
       <Logo className="h-6 w-6" />
-      <span className="hidden lg:inline">Menu</span>
+      <span className="hidden lg:inline">{t("nav.menu")}</span>
     </Link>
   );
 }
@@ -96,7 +102,8 @@ export function Topbar() {
   const pathname = usePathname();
   const showBack = pathname !== "/dashboard";
   const { org } = useOrg();
-  const title = titleForPath(pathname);
+  const { t } = useT();
+  const title = titleForPath(pathname, t);
 
   return (
     <header className="sticky top-0 z-30 border-b border-gray-200 bg-white/95 backdrop-blur">
@@ -120,6 +127,7 @@ export function Topbar() {
           <OrgSwitcher />
           <StoreSwitcher />
           <PlanBadge />
+          <LanguageSwitch className="hidden lg:inline-flex" />
           <ThemeToggle />
           <MenuButton />
           <NotificationBell />

@@ -1,18 +1,17 @@
 import { type ClassValue, clsx } from "clsx"
 import { twMerge } from "tailwind-merge"
+import { formatMoney, currencySymbol } from "./currency"
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/** Montant dans la devise choisie par l'entreprise (Paramètres › Entreprise). */
 export function formatCurrency(amount: number) {
-  return new Intl.NumberFormat('fr-FR', {
-    style: 'currency',
-    currency: 'XOF',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0, // FCFA doesn't use decimals
-  }).format(amount)
+  return formatMoney(amount)
 }
+
+export { currencySymbol }
 
 export function formatDate(dateString: string) {
   const date = new Date(dateString)

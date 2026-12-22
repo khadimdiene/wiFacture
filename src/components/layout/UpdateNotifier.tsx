@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { RefreshCw, Sparkles, X } from "lucide-react";
 import { RELEASES } from "@/lib/changelog";
+import { useT } from "@/lib/i18n";
 
 const RELEASE_KEY = "wure.release";
 const CURRENT = process.env.APP_VERSION ?? "dev";
@@ -17,6 +18,7 @@ const noSubscribe = () => () => {};
  */
 export function UpdateNotifier() {
   const latest = RELEASES[0];
+  const { t, lang } = useT();
   const seen = useSyncExternalStore(
     noSubscribe,
     () => localStorage.getItem(RELEASE_KEY),
@@ -61,11 +63,11 @@ export function UpdateNotifier() {
         <div role="status" className="toast-in pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-2xl bg-ink p-3.5 pl-4 text-white shadow-2xl">
           <RefreshCw className="h-5 w-5 shrink-0 text-wax" aria-hidden />
           <p className="min-w-0 flex-1 text-sm">
-            <span className="font-semibold">Une nouvelle version de WURE est disponible.</span>{" "}
-            <span className="text-white/75">Enregistrez ce que vous faites, puis mettez à jour.</span>
+            <span className="font-semibold">{t("update.available")}</span>{" "}
+            <span className="text-white/75">{t("update.saveFirst")}</span>
           </p>
           <button onClick={() => location.reload()} className="shrink-0 rounded-xl bg-wax px-3.5 py-2 text-sm font-semibold text-ink hover:bg-wax-dark">
-            Mettre à jour
+            {t("update.button")}
           </button>
         </div>
       ) : (
@@ -76,16 +78,16 @@ export function UpdateNotifier() {
                 <Sparkles className="h-5 w-5" aria-hidden />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-sky-700">WURE a été mis à jour</p>
-                <p className="mt-0.5 font-display font-bold text-ink">{release.title}</p>
-                <p className="mt-1 text-sm text-gray-600">{release.body}</p>
+                <p className="text-xs font-semibold text-sky-700">{t("update.done")}</p>
+                <p className="mt-0.5 font-display font-bold text-ink">{lang === "en" && release.en ? release.en.title : release.title}</p>
+                <p className="mt-1 text-sm text-gray-600">{lang === "en" && release.en ? release.en.body : release.body}</p>
               </div>
-              <button onClick={closeRelease} className="-m-1 rounded-full p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600" aria-label="Fermer">
+              <button onClick={closeRelease} className="-m-1 rounded-full p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600" aria-label={t("common.close")}>
                 <X className="h-4 w-4" />
               </button>
             </div>
             <button onClick={closeRelease} className="mt-3 w-full rounded-xl bg-sky-700 py-2.5 text-sm font-semibold text-white hover:bg-sky-800">
-              J&apos;ai compris
+              {t("update.ok")}
             </button>
           </div>
         )

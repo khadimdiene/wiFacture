@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { useOrg } from "@/lib/org-context";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n";
 
 export function PlanBadge({ className }: { className?: string }) {
   const { plan, org } = useOrg();
+  const { t } = useT();
   if (!plan || !org) return null;
-  const label = org.is_trial && org.effective_plan === org.plan ? `Essai ${plan.name}` : plan.name;
+  const label = org.is_trial && org.effective_plan === org.plan ? t("plan.trialBadge", { plan: plan.name }) : plan.name;
   return (
     <Link
       href="/settings?tab=billing"

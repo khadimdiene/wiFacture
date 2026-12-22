@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import type { ModuleKey } from "@/lib/plans";
 import type { ModuleArt } from "./ModuleIcon";
+import type { MessageKey } from "@/lib/i18n";
 
 export interface NavItem {
   name: string;
@@ -31,6 +32,7 @@ export interface NavItem {
 }
 
 export interface NavSection {
+  id: "daily" | "more" | "settings";
   title: string;
   /** Section repliée par défaut (outils moins utilisés) */
   collapsible?: boolean;
@@ -41,6 +43,7 @@ export interface NavSection {
 // le reste rangé dans « Plus d'outils ».
 export const NAV_SECTIONS: NavSection[] = [
   {
+    id: "daily",
     title: "Au quotidien",
     items: [
       { name: "Accueil", art: "accueil", href: "/dashboard", icon: LayoutDashboard, module: "dashboard" },
@@ -52,6 +55,7 @@ export const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
+    id: "more",
     title: "Plus d'outils",
     collapsible: true,
     items: [
@@ -65,6 +69,7 @@ export const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
+    id: "settings",
     title: "Réglages",
     items: [
       { name: "Équipe", art: "equipe", href: "/hr", icon: Users, module: "team" },
@@ -76,11 +81,23 @@ export const NAV_SECTIONS: NavSection[] = [
 
 export const ALL_NAV_ITEMS = NAV_SECTIONS.flatMap((s) => s.items);
 
-export function titleForPath(pathname: string): string {
-  if (pathname.startsWith("/admin")) return "Administration";
-  if (pathname.startsWith("/dashboard")) return "Tableau de bord";
+type Translate = (key: MessageKey) => string;
+
+/** Nom d'un module dans la langue choisie. */
+export function navLabel(t: Translate, item: Pick<NavItem, "href" | "name">) {
+  return t(`nav.${item.href}` as MessageKey) || item.name;
+}
+
+export function sectionLabel(t: Translate, section: NavSection) {
+  return t(`nav.section.${section.id}` as MessageKey);
+}
+
+export function titleForPath(pathname: string, t?: Translate): string {
+  if (pathname.startsWith("/admin")) return t ? t("nav.admin") : "Administration";
+  if (pathname.startsWith("/dashboard")) return t ? t("nav.dashboardTitle") : "Tableau de bord";
   const hit = ALL_NAV_ITEMS.find((i) => pathname === i.href || pathname.startsWith(i.href + "/"));
-  return hit?.name ?? "WURE";
+  if (!hit) return "WURE";
+  return t ? navLabel(t, hit) : hit.name;
 }
 
 export function isActive(pathname: string, href: string) {

@@ -13,6 +13,7 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { InstallAppBanner } from "@/components/pwa/InstallApp";
 import { TrialEndedModal } from "@/components/billing/TrialEndedModal";
+import { useT } from "@/lib/i18n";
 import { UpdateNotifier } from "./UpdateNotifier";
 import { useAppTheme } from "@/lib/theme";
 import { Logo } from "@/components/ui/Logo";
@@ -104,14 +105,15 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 /** Bandeau : essai en cours, forfait expiré, espace suspendu. */
 function PlanBanner() {
   const { org, plan } = useOrg();
+  const { t } = useT();
   if (!org || !plan) return null;
 
   if (org.status === "suspendu") {
     return (
       <Banner tone="red" icon={<AlertTriangle className="h-4 w-4 shrink-0" />}>
-        Votre espace est suspendu : vous pouvez consulter vos données mais plus les modifier.{" "}
+        {t("plan.suspended")}{" "}
         <a className="font-semibold underline" href={whatsappLink(`Bonjour, mon espace « ${org.name} » est suspendu. Je souhaite le réactiver.`)} target="_blank" rel="noreferrer">
-          Nous contacter
+          {t("plan.contactUs")}
         </a>
       </Banner>
     );
@@ -124,8 +126,8 @@ function PlanBanner() {
   if (expired) {
     return (
       <Banner tone="amber" icon={<Clock className="h-4 w-4 shrink-0" />}>
-        {org.is_trial ? "Votre essai gratuit est terminé" : `Votre forfait ${planByCode(org.plan).name} a expiré`} : vous êtes passé au forfait Gratuit.{" "}
-        <Link href="/settings?tab=billing" className="font-semibold underline">Choisir un forfait</Link>
+        {org.is_trial ? t("plan.trialOver") : t("plan.planExpired", { plan: planByCode(org.plan).name })}{t("plan.nowFree")}{" "}
+        <Link href="/settings?tab=billing" className="font-semibold underline">{t("plan.choose")}</Link>
       </Banner>
     );
   }
@@ -134,10 +136,10 @@ function PlanBanner() {
     return (
       <Banner tone={org.is_trial ? "indigo" : "amber"} icon={<Clock className="h-4 w-4 shrink-0" />}>
         {org.is_trial
-          ? `Essai gratuit du forfait ${plan.name} : il reste ${daysLeft} jour${daysLeft > 1 ? "s" : ""}.`
-          : `Votre forfait ${plan.name} expire dans ${daysLeft} jour${daysLeft > 1 ? "s" : ""}.`}{" "}
+          ? t("plan.trialLeft", { plan: plan.name, n: daysLeft })
+          : t("plan.expiresIn", { plan: plan.name, n: daysLeft })}{" "}
         <Link href="/settings?tab=billing" className="font-semibold underline">
-          {org.is_trial ? "Garder toutes les fonctions" : "Renouveler"}
+          {org.is_trial ? t("plan.keepAll") : t("plan.renew")}
         </Link>
       </Banner>
     );
@@ -165,16 +167,17 @@ function Banner({ tone, icon, children }: { tone: "red" | "amber" | "indigo"; ic
 function ModuleGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { hasModule, roleAllows, isSuperAdmin } = useOrg();
+  const { t } = useT();
 
   if (pathname.startsWith("/admin")) {
-    return isSuperAdmin ? <>{children}</> : <Denied text="Cette page est réservée à l'administrateur de la plateforme." />;
+    return isSuperAdmin ? <>{children}</> : <Denied text={t("gate.adminOnly")} />;
   }
 
   const mod = moduleForPath(pathname);
   if (!mod) return <>{children}</>;
 
   if (!roleAllows(mod)) {
-    return <Denied text="Votre rôle ne donne pas accès à ce module. Demandez à l'administrateur de votre entreprise." />;
+    return <Denied text={t("gate.role")} />;
   }
 
   if (!hasModule(mod)) {
@@ -184,10 +187,10 @@ function ModuleGate({ children }: { children: React.ReactNode }) {
         <span className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-wax-light text-amber-800">
           <Lock className="h-6 w-6" />
         </span>
-        <h2 className="font-display text-xl font-bold text-ink">Disponible avec le forfait {needed.name}</h2>
-        <p className="mt-2 text-sm text-gray-600">{needed.tagline} Vos données restent en sécurité : passez au forfait {needed.name} pour utiliser ce module.</p>
+        <h2 className="font-display text-xl font-bold text-ink">{t("gate.needPlan", { plan: needed.name })}</h2>
+        <p className="mt-2 text-sm text-gray-600">{t("gate.needPlanText", { plan: needed.name })}</p>
         <Link href="/settings?tab=billing" className="mt-6 inline-flex rounded-xl bg-wax px-5 py-3 text-sm font-semibold text-ink hover:bg-wax-dark">
-          Voir les forfaits
+          {t("gate.seePlans")}
         </Link>
       </div>
     );
@@ -196,12 +199,13 @@ function ModuleGate({ children }: { children: React.ReactNode }) {
 }
 
 function Denied({ text }: { text: string }) {
+  const { t } = useT();
   return (
     <div className="mx-auto max-w-md rounded-2xl border border-gray-200 bg-white p-8 text-center">
       <Lock className="mx-auto mb-3 h-7 w-7 text-gray-400" />
       <p className="text-sm text-gray-600">{text}</p>
       <Link href="/pos" className="mt-4 inline-block text-sm font-semibold text-sky-700 underline">
-        Aller à la caisse
+        {t("gate.toPos")}
       </Link>
     </div>
   );

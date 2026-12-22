@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Invoice, InvoiceStatus } from "@/lib/types";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate, currencySymbol } from "@/lib/utils";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Download, Search, FileText, MoreVertical, Eye, Edit2, Trash2, CheckCircle, Clock, Send, X, ChevronRight } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
@@ -92,7 +92,7 @@ export function InvoiceTable({ invoices: initialInvoices }: InvoiceTableProps) {
     if (filtered.length === 0) return toast("Aucune facture à exporter", "error");
     const esc = (v: string | number) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const rows = [
-      ["Référence", "Client", "Commercial", "Montant (FCFA)", "Date", "Échéance", "Statut"],
+      ["Référence", "Client", "Commercial", `Montant (${currencySymbol()})`, "Date", "Échéance", "Statut"],
       ...filtered.map((i) => [i.reference, i.customer, i.salesman, Number(i.amount), i.date, i.dueDate, STATUS_LABEL[i.status] ?? i.status]),
     ];
     const csv = "﻿" + rows.map((r) => r.map(esc).join(";")).join("\r\n");

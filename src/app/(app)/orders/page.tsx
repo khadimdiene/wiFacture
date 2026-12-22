@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { FileText, Plus, Search, Eye, Download, Trash2, ShoppingBag } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate, currencySymbol } from "@/lib/utils";
 import { Modal } from "@/components/ui/Modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { supabase } from "@/lib/supabase";
@@ -109,7 +109,7 @@ export default function OrdersPage() {
             <Input placeholder="Nom du client" value={createForm.customer} onChange={e => setCreateForm({ ...createForm, customer: e.target.value })} />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Montant Estimé (FCFA)</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Montant estimé ({currencySymbol()})</label>
             <Input type="number" placeholder="Ex: 150000" value={createForm.amount} onChange={e => setCreateForm({ ...createForm, amount: e.target.value })} />
           </div>
           <Button onClick={handleCreate} className="w-full bg-sky-600 hover:bg-sky-700">Enregistrer la commande</Button>

@@ -8,7 +8,9 @@ import { LayoutDashboard, MonitorSmartphone, Box, FileText, LayoutGrid, Lock, X,
 import { signOutWithNotice, useOrg } from "@/lib/org-context";
 import { whatsappLink } from "@/lib/plans";
 import { cn } from "@/lib/utils";
-import { NAV_SECTIONS, isActive } from "./nav";
+import { NAV_SECTIONS, isActive, navLabel, sectionLabel } from "./nav";
+import { useT } from "@/lib/i18n";
+import { LanguageSwitch } from "@/components/ui/LanguageSwitch";
 import { OrgSwitcher } from "./Topbar";
 import { PlanBadge } from "./PlanBadge";
 import { useSupportUnread, useAdminPending } from "@/lib/support";
@@ -28,6 +30,7 @@ export function MobileNav() {
   const { roleAllows, hasModule, isSuperAdmin, email, org } = useOrg();
   const unread = useSupportUnread();
   const pending = useAdminPending(isSuperAdmin);
+  const { t } = useT();
 
   useEffect(() => setOpen(false), [pathname]);
   useEffect(() => {
@@ -43,7 +46,7 @@ export function MobileNav() {
     <>
       <nav
         className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-gray-200 bg-white md:hidden"
-        aria-label="Navigation principale"
+        aria-label={t("nav.main")}
       >
         <ul className="flex h-16 items-stretch">
           {tabs.map((tab) => {
@@ -60,7 +63,7 @@ export function MobileNav() {
                     aria-current={active ? "page" : undefined}
                   >
                     <tab.icon className="h-6 w-6" />
-                    <span className="sr-only">{tab.name}</span>
+                    <span className="sr-only">{navLabel(t, tab)}</span>
                   </Link>
                 </li>
               );
@@ -78,7 +81,7 @@ export function MobileNav() {
                   <span className={cn("flex h-7 w-9 items-center justify-center rounded-full", active && "bg-sky-100")}>
                     <ModuleIcon art={tab.art} icon={tab.icon} className="h-[22px] w-[22px]" />
                   </span>
-                  {tab.name}
+                  {navLabel(t, tab)}
                 </Link>
               </li>
             );
@@ -92,17 +95,17 @@ export function MobileNav() {
               <span className={cn("relative flex h-7 w-9 items-center justify-center rounded-full", open && "bg-sky-100")}>
                 <ModuleIcon art="plus-d-outils" icon={LayoutGrid} className="h-[22px] w-[22px]" />
                 {(unread > 0 || pending > 0) && (
-                  <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-wax ring-2 ring-white" aria-label={pending > 0 ? "Demandes de support à traiter" : "Nouvelle réponse du support"} />
+                  <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-wax ring-2 ring-white" aria-label={pending > 0 ? t("nav.supportPending") : t("nav.supportReply")} />
                 )}
               </span>
-              Tout
+              {t("nav.all")}
             </button>
           </li>
         </ul>
       </nav>
 
       {open && (
-        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="Tous les modules">
+        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label={t("nav.allModules")}>
           <div className="absolute inset-0 bg-ink/50" onClick={() => setOpen(false)} />
           <div className="pb-safe absolute inset-x-0 bottom-0 max-h-[88vh] overflow-y-auto rounded-t-3xl bg-white">
             <div className="sticky top-0 flex items-center justify-between bg-white px-5 pb-2 pt-4">
@@ -110,7 +113,7 @@ export function MobileNav() {
                 <p className="truncate font-display text-lg font-bold text-ink">{org?.name}</p>
                 <p className="truncate text-xs text-gray-500">{email}</p>
               </div>
-              <button onClick={() => setOpen(false)} className="rounded-full bg-gray-100 p-2 text-gray-600" aria-label="Fermer">
+              <button onClick={() => setOpen(false)} className="rounded-full bg-gray-100 p-2 text-gray-600" aria-label={t("common.close")}>
                 <X className="h-5 w-5" />
               </button>
             </div>
@@ -125,7 +128,7 @@ export function MobileNav() {
               if (!items.length) return null;
               return (
                 <section key={section.title} className="px-5 py-3">
-                  <h2 className="mb-2 text-sm font-semibold text-gray-500">{section.title}</h2>
+                  <h2 className="mb-2 text-sm font-semibold text-gray-500">{sectionLabel(t, section)}</h2>
                   <div className="grid grid-cols-3 gap-2.5">
                     {items.map((item) => {
                       const locked = !!item.module && !hasModule(item.module);
@@ -142,8 +145,8 @@ export function MobileNav() {
                           <span className="flex h-10 w-10 items-center justify-center">
                             <ModuleIcon art={item.art} icon={item.icon} className={item.art ? "h-10 w-10" : "h-7 w-7"} />
                           </span>
-                          {item.name}
-                          {locked && <Lock className="absolute right-2 top-2 h-3.5 w-3.5 text-gray-400" aria-label="Non inclus dans votre forfait" />}
+                          {navLabel(t, item)}
+                          {locked && <Lock className="absolute right-2 top-2 h-3.5 w-3.5 text-gray-400" aria-label={t("common.notInPlan")} />}
                           {item.href === "/support" && unread > 0 && (
                             <span className="absolute right-2 top-2 rounded-full bg-wax px-1.5 text-[11px] font-bold text-ink">{unread}</span>
                           )}
@@ -157,25 +160,28 @@ export function MobileNav() {
 
             <div className="grid grid-cols-2 gap-2.5 px-5 pb-6 pt-2">
               <ThemeSwitchRow className="col-span-2" />
+              <div className="col-span-2 flex justify-center">
+                <LanguageSwitch />
+              </div>
               {isSuperAdmin && (
                 <Link href={pending > 0 ? "/admin?vue=support" : "/admin"} className="col-span-2 flex items-center justify-center gap-2 rounded-xl bg-sky-900 py-3 text-sm font-semibold text-white">
-                  <ModuleIcon art="administration" icon={ShieldAlert} className="h-5 w-5" /> Administration de la plateforme
-                  {pending > 0 && <span className="rounded-full bg-wax px-2 text-xs font-bold text-ink">{pending} à traiter</span>}
+                  <ModuleIcon art="administration" icon={ShieldAlert} className="h-5 w-5" /> {t("nav.adminLong")}
+                  {pending > 0 && <span className="rounded-full bg-wax px-2 text-xs font-bold text-ink">{t("nav.adminPending", { n: pending })}</span>}
                 </Link>
               )}
               <a
-                href={whatsappLink("Bonjour, j'ai besoin d'aide sur WURE.")}
+                href={whatsappLink(t("common.helpMessage"))}
                 target="_blank"
                 rel="noreferrer"
                 className="flex items-center justify-center gap-2 rounded-xl border border-gray-200 py-3 text-sm font-medium text-ink"
               >
-                <Headset className="h-4 w-4" /> Aide WhatsApp
+                <Headset className="h-4 w-4" /> {t("common.helpWhatsapp")}
               </a>
               <button
                 onClick={() => signOutWithNotice()}
                 className="flex items-center justify-center gap-2 rounded-xl border border-gray-200 py-3 text-sm font-medium text-red-600"
               >
-                <LogOut className="h-4 w-4" /> Déconnexion
+                <LogOut className="h-4 w-4" /> {t("common.signOut")}
               </button>
             </div>
           </div>

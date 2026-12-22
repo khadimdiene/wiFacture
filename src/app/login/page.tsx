@@ -10,6 +10,8 @@ import { ROLE_LABELS, TRIAL_DAYS, whatsappLink } from "@/lib/plans";
 import { Turnstile, TURNSTILE_SITE_KEY } from "@/components/auth/Turnstile";
 import { isDisposableEmail, isValidPhone } from "@/lib/auth-guards";
 import { Wordmark } from "@/components/ui/Logo";
+import { LanguageSwitch } from "@/components/ui/LanguageSwitch";
+import { translate, useT, type Lang } from "@/lib/i18n";
 
 type Mode = "login" | "register" | "forgot" | "magic";
 
@@ -21,28 +23,41 @@ interface InviteInfo {
 }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function translateAuthError(message: string) {
-  if (message.includes("Invalid login credentials")) return "Email ou mot de passe incorrect.";
-  if (message.includes("Email not confirmed")) return "Confirmez d'abord votre email : ouvrez le lien reçu dans votre boîte mail.";
-  if (message.includes("User already registered")) return "Un compte existe déjà avec cet email. Connectez-vous.";
-  if (message.includes("Password should be")) return "Le mot de passe doit contenir au moins 8 caractères, avec des lettres et des chiffres.";
-  if (message.toLowerCase().includes("captcha")) return "La vérification anti-robot a échoué. Patientez une seconde puis réessayez.";
-  if (/email address .* is invalid/i.test(message)) return "Adresse email invalide.";
-  if (message.toLowerCase().includes("weak") || message.toLowerCase().includes("pwned")) return "Ce mot de passe est trop courant. Choisissez-en un autre.";
-  if (message.toLowerCase().includes("rate limit")) return "Trop de tentatives. Patientez quelques minutes puis réessayez.";
+function translateAuthError(message: string, lang: Lang) {
+  const t = (k: Parameters<typeof translate>[1]) => translate(lang, k);
+  if (message.includes("Invalid login credentials")) return t("auth.err.credentials");
+  if (message.includes("Email not confirmed")) return t("auth.err.notConfirmed");
+  if (message.includes("User already registered")) return t("auth.err.exists");
+  if (message.includes("Password should be")) return t("auth.err.password");
+  if (message.toLowerCase().includes("captcha")) return t("auth.err.captcha");
+  if (/email address .* is invalid/i.test(message)) return t("auth.err.email");
+  if (message.toLowerCase().includes("weak") || message.toLowerCase().includes("pwned")) return t("auth.err.weak");
+  if (message.toLowerCase().includes("rate limit")) return t("auth.err.rate");
+  if (/provider is not enabled|unsupported provider|missing oauth secret/i.test(message)) return t("auth.err.provider");
   return message;
 }
+
+/** Connexions externes proposées, dans cet ordre, dès qu'elles sont activées dans Supabase. */
+type Provider = "google" | "facebook" | "apple" | "azure";
+const PROVIDERS: { id: Provider; name: string }[] = [
+  { id: "google", name: "Google" },
+  { id: "facebook", name: "Facebook" },
+  { id: "apple", name: "Apple" },
+  { id: "azure", name: "Microsoft" },
+];
 
 function AuthContent() {
   const router = useRouter();
   const params = useSearchParams();
+  const { t, lang } = useT();
+  const authError = (m: string) => translateAuthError(m, lang);
   const [mode, setMode] = useState<Mode>("login");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [sent, setSent] = useState<null | "confirm" | "reset" | "magic">(null);
-  // Connexion Google affichée seulement quand elle est activée dans Supabase.
-  const [googleOn, setGoogleOn] = useState(false);
-  const [googleBusy, setGoogleBusy] = useState(false);
+  // Connexions Google, Facebook… affichées seulement quand elles sont activées dans Supabase.
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [oauthBusy, setOauthBusy] = useState<Provider | null>(null);
 
   const [fullName, setFullName] = useState("");
   const [company, setCompany] = useState("");
@@ -80,7 +95,7 @@ function AuthContent() {
       email: email.trim(),
       options: { emailRedirectTo: `${window.location.origin}/menu` },
     });
-    if (err) setError(translateAuthError(err.message));
+    if (err) setError(authError(err.message));
     else setResendIn(60);
   };
 
@@ -100,22 +115,26 @@ function AuthContent() {
     if (!url || !key) return;
     fetch(`${url}/auth/v1/settings`, { headers: { apikey: key } })
       .then((r) => (r.ok ? r.json() : null))
-      .then((cfg) => setGoogleOn(Boolean(cfg?.external?.google)))
+      .then((cfg) => setProviders(PROVIDERS.filter((p) => cfg?.external?.[p.id] === true).map((p) => p.id)))
       .catch(() => {});
   }, []);
 
-  /** Google : retour sur l'invitation (pour « Rejoindre ») ou sur le tableau de bord. */
-  const signInWithGoogle = async () => {
+  /** Google, Facebook… : retour sur l'invitation (pour « Rejoindre ») ou sur le menu. */
+  const signInWith = async (provider: Provider) => {
     setError("");
-    setGoogleBusy(true);
+    setOauthBusy(provider);
     const back = inviteToken ? `${window.location.origin}/login?invite=${inviteToken}` : `${window.location.origin}/menu`;
     const { error: err } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: back, queryParams: { prompt: "select_account" } },
+      provider,
+      options: {
+        redirectTo: back,
+        scopes: provider === "azure" ? "email" : undefined,
+        queryParams: provider === "google" ? { prompt: "select_account" } : undefined,
+      },
     });
     if (err) {
-      setGoogleBusy(false);
-      setError(translateAuthError(err.message));
+      setOauthBusy(null);
+      setError(authError(err.message));
     }
   };
 
@@ -164,7 +183,7 @@ function AuthContent() {
     e.preventDefault();
     setError("");
     if (TURNSTILE_SITE_KEY && !captcha) {
-      setError("Patientez une seconde : la vérification anti-robot est en cours.");
+      setError(t("auth.err.captchaWait"));
       return;
     }
     setLoading(true);
@@ -172,9 +191,9 @@ function AuthContent() {
     try {
       if (mode === "register") {
         if (password.length < 8 || !/[a-zA-Z]/.test(password) || !/\d/.test(password))
-          throw new Error("Le mot de passe doit contenir au moins 8 caractères, avec des lettres et des chiffres.");
-        if (!isValidPhone(phone)) throw new Error("Indiquez votre numéro WhatsApp (9 chiffres minimum).");
-        if (isDisposableEmail(email)) throw new Error("Les adresses email temporaires ne sont pas acceptées. Utilisez votre email habituel.");
+          throw new Error(t("auth.err.password"));
+        if (!isValidPhone(phone)) throw new Error(t("auth.err.phone"));
+        if (isDisposableEmail(email)) throw new Error(t("auth.err.disposable"));
         const { data, error: err } = await supabase.auth.signUp({
           email: email.trim(),
           password,
@@ -219,7 +238,7 @@ function AuthContent() {
         setSent("reset");
       }
     } catch (err) {
-      setError(translateAuthError(err instanceof Error ? err.message : String(err)));
+      setError(authError(err instanceof Error ? err.message : String(err)));
     } finally {
       setLoading(false);
       // Un jeton anti-robot ne sert qu'une fois : on en redemande un.
@@ -237,18 +256,21 @@ function AuthContent() {
     <div className="grid min-h-screen bg-white lg:grid-cols-[1fr_1.1fr]">
       {/* Photo (ordinateur) */}
       <div className="relative hidden lg:block">
-        <Image src="/images/marche-ziguinchor.jpg" alt="Marché de Ziguinchor" fill sizes="50vw" className="object-cover" preload />
+        <Image src="/images/marche-ziguinchor.jpg" alt={t("auth.heroAlt")} fill sizes="50vw" className="object-cover" preload />
         <div className="absolute inset-0 bg-gradient-to-t from-sky-950/90 via-sky-950/30 to-transparent" />
         <div className="absolute inset-x-0 bottom-0 p-12 text-white">
-          <p className="max-w-md font-display text-3xl font-bold leading-tight">La caisse, le stock et les factures de votre commerce, sur votre téléphone.</p>
-          <p className="mt-3 text-sky-200">{TRIAL_DAYS} jours d'essai du forfait Entreprise, puis gratuit tant que vous voulez.</p>
+          <p className="max-w-md font-display text-3xl font-bold leading-tight">{t("auth.heroTitle")}</p>
+          <p className="mt-3 text-sky-200">{t("auth.heroText", { n: TRIAL_DAYS })}</p>
         </div>
       </div>
 
       <div className="flex flex-col px-5 py-6 sm:px-10">
-        <Link href="/" className="inline-flex w-fit items-center gap-2 text-sm font-medium text-gray-500 hover:text-ink">
-          <ArrowLeft className="h-4 w-4" /> Retour au site
-        </Link>
+        <div className="flex items-center justify-between gap-3">
+          <Link href="/" className="inline-flex w-fit items-center gap-2 text-sm font-medium text-gray-500 hover:text-ink">
+            <ArrowLeft className="h-4 w-4" /> {t("auth.backToSite")}
+          </Link>
+          <LanguageSwitch />
+        </div>
 
         <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-8">
           <div className="mb-8">
@@ -264,13 +286,13 @@ function AuthContent() {
             >
               {ended === "expiree" ? <Clock className="mt-0.5 h-4 w-4 shrink-0" /> : <LogOut className="mt-0.5 h-4 w-4 shrink-0" />}
               {ended === "expiree"
-                ? "Votre session a expiré. Reconnectez-vous pour reprendre là où vous en étiez."
-                : "Vous êtes déconnecté. À bientôt sur WURE !"}
+                ? t("auth.expired")
+                : t("auth.signedOut")}
             </p>
           )}
           {inviteState === "ok" && invite && !sent && (
             <div className="mb-6 rounded-2xl border border-sky-200 bg-sky-50 p-4">
-              <p className="text-xs font-medium text-sky-800">Vous êtes invité à rejoindre</p>
+              <p className="text-xs font-medium text-sky-800">{t("auth.invitedTo")}</p>
               <p className="mt-1 flex items-center gap-2 font-display text-xl font-bold text-ink">
                 <Building2 className="h-5 w-5 shrink-0 text-sky-700" />
                 <span className="min-w-0 break-words">{invite.organization}</span>
@@ -280,44 +302,42 @@ function AuthContent() {
                   <UserRound className="h-3.5 w-3.5 text-sky-700" /> {ROLE_LABELS[invite.role] ?? invite.role}
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1">
-                  <Store className="h-3.5 w-3.5 text-sky-700" /> {invite.store ?? "Toutes les boutiques"}
+                  <Store className="h-3.5 w-3.5 text-sky-700" /> {invite.store ?? t("common.allStores")}
                 </span>
               </div>
             </div>
           )}
           {inviteState === "invalid" && !sent && (
             <p className="mb-6 rounded-2xl bg-wax-light px-4 py-3 text-sm text-amber-900">
-              Ce lien d&apos;invitation n&apos;est plus valable (déjà utilisé ou annulé). Demandez un nouveau lien à la personne qui vous a invité.
+              {t("auth.inviteInvalid")}
             </p>
           )}
 
           {sessionEmail !== null && inviteState === "ok" && invite ? (
             <div className="space-y-3">
-              <p className="text-sm text-gray-600">
-                Vous êtes connecté avec <span className="font-semibold text-ink">{sessionEmail}</span>.
-              </p>
+              <p className="text-sm text-gray-600">{t("auth.signedInAs", { email: sessionEmail })}</p>
               {error && <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700">{error}</p>}
               <button
                 onClick={acceptInvite}
                 disabled={joining}
                 className="h-12 w-full rounded-xl bg-sky-600 text-base font-semibold text-white hover:bg-sky-700 disabled:opacity-60"
               >
-                {joining ? "Patientez…" : `Rejoindre ${invite.organization}`}
+                {joining ? t("common.wait") : t("auth.join", { org: invite.organization })}
               </button>
               <button onClick={useAnotherAccount} className="h-12 w-full rounded-xl border border-gray-200 text-sm font-semibold text-ink">
-                Utiliser un autre compte
+                {t("auth.otherAccount")}
               </button>
             </div>
           ) : sent ? (
             <div className="rounded-2xl bg-sky-50 p-6 text-center">
               <MailCheck className="mx-auto h-10 w-10 text-sky-600" />
-              <p className="mt-3 font-display text-lg font-bold text-ink">Vérifiez votre boîte mail</p>
+              <p className="mt-3 font-display text-lg font-bold text-ink">{t("auth.checkMail")}</p>
               <p className="mt-2 text-sm text-gray-600">
                 {sent === "confirm"
-                  ? `Nous avons envoyé un lien de confirmation à ${email}. Ouvrez-le pour activer votre compte (pensez à regarder dans les spams).`
+                  ? t("auth.sentConfirm", { email })
                   : sent === "magic"
-                    ? `Si un compte existe pour ${email}, vous allez recevoir un lien : ouvrez-le sur cet appareil pour être connecté, sans mot de passe.`
-                    : `Si un compte existe pour ${email}, vous allez recevoir un lien pour choisir un nouveau mot de passe.`}
+                    ? t("auth.sentMagic", { email })
+                    : t("auth.sentReset", { email })}
               </p>
               {sent === "confirm" && (
                 <button
@@ -325,44 +345,45 @@ function AuthContent() {
                   disabled={resendIn > 0}
                   className="mt-5 w-full rounded-xl border border-sky-200 bg-white py-3 text-sm font-semibold text-sky-700 disabled:text-gray-400"
                 >
-                  {resendIn > 0 ? `Renvoyer l'email dans ${resendIn} s` : "Renvoyer l'email de confirmation"}
+                  {resendIn > 0 ? t("auth.resendIn", { n: resendIn }) : t("auth.resend")}
                 </button>
               )}
               {error && <p className="mt-3 text-sm text-red-700">{error}</p>}
               <button onClick={() => switchMode("login")} className="mt-4 block w-full text-sm font-semibold text-sky-700 underline">
-                Revenir à la connexion
+                {t("auth.backToLogin")}
               </button>
             </div>
           ) : (
             <>
               <h1 className="font-display text-3xl font-bold text-ink">
-{mode === "login" ? "Connexion" : mode === "register" ? "Créer votre compte" : mode === "magic" ? "Connexion par email" : "Mot de passe oublié"}
+                {t(`auth.title.${mode}`)}
               </h1>
               <p className="mt-1.5 text-sm text-gray-500">
-                {mode === "login"
-                  ? "Heureux de vous revoir."
-                  : mode === "register"
-                    ? invite
-                      ? `Votre compte sera rattaché à ${invite.organization}.`
-                      : `Gratuit, sans carte bancaire. ${TRIAL_DAYS} jours d'essai de toutes les fonctions.`
-                    : mode === "magic"
-                      ? "Recevez un lien de connexion par email, sans mot de passe."
-                      : "Indiquez votre email : vous recevrez un lien pour en choisir un nouveau."}
+                {mode === "register"
+                  ? invite
+                    ? t("auth.sub.registerInvite", { org: invite.organization })
+                    : t("auth.sub.register", { n: TRIAL_DAYS })
+                  : t(`auth.sub.${mode}`)}
               </p>
 
-              {googleOn && (mode === "login" || mode === "register") && (
+              {providers.length > 0 && (mode === "login" || mode === "register") && (
                 <>
-                  <button
-                    type="button"
-                    onClick={signInWithGoogle}
-                    disabled={googleBusy}
-                    className="mt-7 flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-gray-300 bg-white text-base font-semibold text-ink hover:bg-gray-50 disabled:opacity-60"
-                  >
-                    <GoogleIcon />
-                    {googleBusy ? "Ouverture de Google…" : "Continuer avec Google"}
-                  </button>
+                  <div className="mt-7 space-y-2.5">
+                    {PROVIDERS.filter((p) => providers.includes(p.id)).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => signInWith(p.id)}
+                        disabled={oauthBusy !== null}
+                        className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-gray-300 bg-white text-base font-semibold text-ink hover:bg-gray-50 disabled:opacity-60"
+                      >
+                        <ProviderIcon id={p.id} />
+                        {oauthBusy === p.id ? t("auth.opening", { provider: p.name }) : t("auth.continueWith", { provider: p.name })}
+                      </button>
+                    ))}
+                  </div>
                   <p className="mt-5 flex items-center gap-3 text-xs text-gray-400">
-                    <span className="h-px flex-1 bg-gray-200" /> ou avec votre email <span className="h-px flex-1 bg-gray-200" />
+                    <span className="h-px flex-1 bg-gray-200" /> {t("auth.orEmail")} <span className="h-px flex-1 bg-gray-200" />
                   </p>
                 </>
               )}
@@ -373,34 +394,34 @@ function AuthContent() {
                 {mode === "register" && (
                   <>
                     <label className="block space-y-1.5">
-                      <span className="text-sm font-medium text-gray-700">Votre nom</span>
+                      <span className="text-sm font-medium text-gray-700">{t("auth.name")}</span>
                       <input className={input} required autoComplete="name" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Aminata Fall" />
                     </label>
                     {!invite && (
                       <label className="block space-y-1.5">
-                        <span className="text-sm font-medium text-gray-700">Nom de votre commerce</span>
+                        <span className="text-sm font-medium text-gray-700">{t("auth.business")}</span>
                         <input className={input} required autoComplete="organization" value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Quincaillerie Fall & Fils" />
                       </label>
                     )}
                     <label className="block space-y-1.5">
-                      <span className="text-sm font-medium text-gray-700">Téléphone WhatsApp</span>
+                      <span className="text-sm font-medium text-gray-700">{t("auth.phone")}</span>
                       <input className={input} type="tel" required autoComplete="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+221 77 000 00 00" />
                     </label>
                   </>
                 )}
 
                 <label className="block space-y-1.5">
-                  <span className="text-sm font-medium text-gray-700">Email</span>
-                  <input className={input} type="email" required autoComplete="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="vous@exemple.com" />
+                  <span className="text-sm font-medium text-gray-700">{t("auth.email")}</span>
+                  <input className={input} type="email" required autoComplete="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t("auth.emailPlaceholder")} />
                 </label>
 
                 {(mode === "login" || mode === "register") && (
                   <label className="block space-y-1.5">
                     <span className="flex items-center justify-between text-sm font-medium text-gray-700">
-                      Mot de passe
+                      {t("auth.password")}
                       {mode === "login" && (
                         <button type="button" onClick={() => switchMode("forgot")} className="text-sm font-medium text-sky-700">
-                          Oublié ?
+                          {t("auth.forgot")}
                         </button>
                       )}
                     </span>
@@ -413,13 +434,13 @@ function AuthContent() {
                         autoComplete={mode === "login" ? "current-password" : "new-password"}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder={mode === "register" ? "8 caractères, lettres et chiffres" : ""}
+                        placeholder={mode === "register" ? t("auth.passwordHint") : ""}
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((v) => !v)}
                         className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-gray-400"
-                        aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
+                        aria-label={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
                       >
                         {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
                       </button>
@@ -431,32 +452,30 @@ function AuthContent() {
 
                 <button type="submit" disabled={loading} className="h-12 w-full rounded-xl bg-sky-600 text-base font-semibold text-white hover:bg-sky-700 disabled:opacity-60">
                   {loading
-                    ? "Patientez…"
+                    ? t("common.wait")
                     : mode === "login"
-                      ? invite ? `Se connecter et rejoindre` : "Se connecter"
+                      ? invite ? t("auth.submit.loginJoin") : t("auth.submit.login")
                       : mode === "register"
-                        ? invite ? `Rejoindre ${invite.organization}` : "Créer mon compte"
-                        : mode === "magic"
-                          ? "Recevoir le lien de connexion"
-                          : "Recevoir le lien"}
+                        ? invite ? t("auth.join", { org: invite.organization }) : t("auth.submit.register")
+                        : t(`auth.submit.${mode}`)}
                 </button>
                 {mode === "login" && (
                   <button type="button" onClick={() => switchMode("magic")} className="h-11 w-full rounded-xl text-sm font-semibold text-sky-700 hover:bg-sky-50">
-                    Se connecter sans mot de passe (lien par email)
+                    {t("auth.magicLink")}
                   </button>
                 )}
               </form>
 
               <p className="mt-6 text-center text-sm text-gray-600">
                 {mode === "magic" || mode === "forgot" ? (
-                  <button onClick={() => switchMode("login")} className="font-semibold text-sky-700">Revenir à la connexion</button>
+                  <button onClick={() => switchMode("login")} className="font-semibold text-sky-700">{t("auth.backToLogin")}</button>
                 ) : mode === "login" ? (
-                  <>Pas encore de compte ? <button onClick={() => switchMode("register")} className="font-semibold text-sky-700">Créer un compte</button></>
+                  <>{t("auth.noAccount")} <button onClick={() => switchMode("register")} className="font-semibold text-sky-700">{t("auth.createAccount")}</button></>
                 ) : (
                   <>
-                    {invite ? "Vous avez déjà un compte WURE ?" : "Déjà inscrit ?"}{" "}
+                    {invite ? t("auth.hasAccountInvite") : t("auth.hasAccount")}{" "}
                     <button onClick={() => switchMode("login")} className="font-semibold text-sky-700">
-                      {invite ? "Connectez-vous pour rejoindre" : "Se connecter"}
+                      {invite ? t("auth.loginToJoin") : t("auth.submit.login")}
                     </button>
                   </>
                 )}
@@ -465,16 +484,41 @@ function AuthContent() {
           )}
 
           <a
-            href={whatsappLink("Bonjour, j'ai besoin d'aide pour me connecter à WURE.")}
+            href={whatsappLink(t("auth.helpMessage"))}
             target="_blank"
             rel="noreferrer"
             className="mt-8 flex items-center justify-center gap-2 text-sm font-medium text-gray-500 hover:text-ink"
           >
-            <Headset className="h-4 w-4" /> Besoin d'aide ? Écrivez-nous sur WhatsApp
+            <Headset className="h-4 w-4" /> {t("auth.needHelp")}
           </a>
         </div>
       </div>
     </div>
+  );
+}
+
+function ProviderIcon({ id }: { id: Provider }) {
+  if (id === "google") return <GoogleIcon />;
+  if (id === "facebook")
+    return (
+      <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden="true">
+        <path fill="#1877F2" d="M24 12a12 12 0 1 0-13.9 11.9v-8.4H7.1V12h3V9.4c0-3 1.8-4.7 4.5-4.7 1.3 0 2.7.2 2.7.2v2.9h-1.5c-1.5 0-2 .9-2 1.9V12h3.4l-.5 3.5h-2.9v8.4A12 12 0 0 0 24 12z" />
+        <path fill="#fff" d="m16.7 15.5.5-3.5h-3.4V9.7c0-1 .5-1.9 2-1.9h1.5V4.9s-1.4-.2-2.7-.2c-2.7 0-4.5 1.6-4.5 4.7V12h-3v3.5h3v8.4a12 12 0 0 0 3.7 0v-8.4h2.9z" />
+      </svg>
+    );
+  if (id === "apple")
+    return (
+      <svg viewBox="0 0 24 24" className="h-5 w-5 text-ink" aria-hidden="true">
+        <path fill="currentColor" d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.7-1-2.7-4.1zM13.9 5c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.3 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z" />
+      </svg>
+    );
+  return (
+    <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden="true">
+      <path fill="#F25022" d="M1 1h10.5v10.5H1z" />
+      <path fill="#7FBA00" d="M12.5 1H23v10.5H12.5z" />
+      <path fill="#00A4EF" d="M1 12.5h10.5V23H1z" />
+      <path fill="#FFB900" d="M12.5 12.5H23V23H12.5z" />
+    </svg>
   );
 }
 

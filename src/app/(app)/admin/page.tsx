@@ -12,6 +12,7 @@ import { SupportInbox, type AdminTicket } from "@/components/admin/SupportInbox"
 import { RevenueDashboard } from "@/components/admin/RevenueDashboard";
 import { CrmBoard } from "@/components/admin/CrmBoard";
 import { Announcements } from "@/components/admin/Announcements";
+import { TrafficDashboard } from "@/components/admin/TrafficDashboard";
 import { useToast } from "@/components/ui/Toast";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 
@@ -58,8 +59,8 @@ type Filter = "all" | "trial" | "paid" | "expiring" | "expired" | "free" | "susp
 const DAY = 86_400_000;
 const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://www.wure.app";
 const METHOD_LABEL: Record<string, string> = { manuel: "Espèces / virement", wave: "Wave", orange_money: "Orange Money", saspay: "SasPay (Mobile Money)", fedapay: "FedaPay" };
-type View = "orgs" | "crm" | "support" | "money" | "payments" | "news";
-const VIEWS: View[] = ["orgs", "crm", "support", "money", "payments", "news"];
+type View = "orgs" | "crm" | "support" | "money" | "payments" | "news" | "traffic";
+const VIEWS: View[] = ["orgs", "crm", "support", "money", "payments", "news", "traffic"];
 
 /** Suit le paramètre ?vue= (pastille du menu, lien des notifications) même quand la page est déjà ouverte. */
 function ViewFromUrl({ onView }: { onView: (v: View) => void }) {
@@ -243,6 +244,7 @@ export default function AdminPage() {
             ["crm", "Relances"],
             ["support", `Support${openTickets ? ` (${openTickets})` : ""}`],
             ["money", "Revenus"],
+            ["traffic", "Trafic"],
             ["payments", `Paiements (${payments.length})`],
             ["news", "Annonces"],
           ] as const
@@ -261,6 +263,8 @@ export default function AdminPage() {
           reminder={(r) => whatsappReminder(r, r.plan !== "gratuit" && r.effective_plan === "gratuit")}
           onManage={(id) => setEditing(rows.find((x) => x.id === id) ?? null)}
         />
+      ) : view === "traffic" ? (
+        <TrafficDashboard />
       ) : view === "news" ? (
         <Announcements />
       ) : view === "support" ? (

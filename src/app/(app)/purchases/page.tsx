@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/Label";
 import { Select } from "@/components/ui/Select";
 import { Modal } from "@/components/ui/Modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate, currencySymbol } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { useToast } from "@/components/ui/Toast";
 import { friendlyError } from "@/lib/org-context";
@@ -159,7 +159,7 @@ export default function PurchasesPage() {
             <Input id="supplier" required placeholder="Nom du fournisseur" value={form.supplier} onChange={e => setForm({ ...form, supplier: e.target.value })} />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="amount">Montant TTC (FCFA)</Label>
+            <Label htmlFor="amount">Montant TTC ({currencySymbol()})</Label>
             <Input id="amount" type="number" required placeholder="Ex: 500000" value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} />
           </div>
           <div className="space-y-1.5">

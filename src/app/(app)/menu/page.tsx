@@ -10,8 +10,10 @@ import { Wordmark } from "@/components/ui/Logo";
 import { ModuleIcon } from "@/components/layout/ModuleIcon";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 import { StoreSwitcher } from "@/components/layout/Topbar";
-import { NAV_SECTIONS, type NavItem } from "@/components/layout/nav";
-import { TAGLINE } from "@/lib/seo";
+import { NAV_SECTIONS, navLabel, type NavItem } from "@/components/layout/nav";
+import { LanguageSwitch } from "@/components/ui/LanguageSwitch";
+import { TrialClaim } from "@/components/billing/TrialClaim";
+import { useT } from "@/lib/i18n";
 
 // Les modules sans dessin de la planche prennent un carré aux couleurs WURE.
 const TINTS: Record<string, string> = {
@@ -33,12 +35,13 @@ export default function MenuPage() {
   const unread = useSupportUnread();
   const pending = useAdminPending(isSuperAdmin);
   const firstName = fullName.trim().split(/\s+/)[0];
+  const { t } = useT();
 
   const tiles: (NavItem & { label: string; badge?: number })[] = NAV_SECTIONS.flatMap((s) => s.items)
     .filter((i) => !i.module || roleAllows(i.module))
     .map((i) => ({
       ...i,
-      label: i.href === "/dashboard" ? "Tableau de bord" : i.name,
+      label: i.href === "/dashboard" ? t("nav.dashboardTitle") : navLabel(t, i),
       badge: i.href === "/support" && unread > 0 ? unread : undefined,
     }));
 
@@ -54,9 +57,9 @@ export default function MenuPage() {
         <div className="justify-self-start">
           <StoreSwitcher compact />
         </div>
-        <Link href="/menu" aria-label="WURE, menu principal" className="flex flex-col items-center py-2">
+        <Link href="/menu" aria-label={t("menu.home")} className="flex flex-col items-center py-2">
           <Wordmark className="h-9 text-ink sm:h-10" />
-          <span className="mt-0.5 text-[11px] font-medium tracking-wide text-sky-700">{TAGLINE}</span>
+          <span className="mt-0.5 text-[11px] font-medium tracking-wide text-sky-700">{t("brand.tagline")}</span>
         </Link>
         <div className="justify-self-end">
           <NotificationBell />
@@ -71,32 +74,34 @@ export default function MenuPage() {
             </p>
           )}
           <h1 className="mt-3 font-display text-2xl font-bold text-ink sm:text-3xl">
-            Bonjour{firstName ? ` ${firstName}` : ""}, que voulez-vous faire ?
+            {t("menu.hello", { name: firstName ? ` ${firstName}` : "" })}
           </h1>
           <p className="mt-1.5 text-sm text-gray-500">
-            Touchez un module pour l&apos;ouvrir.
+            {t("menu.subtitle")}
           </p>
         </div>
 
-        <nav aria-label="Modules" className="mt-8">
+        <TrialClaim />
+
+        <nav aria-label={t("menu.modules")} className="mt-8">
           <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4 sm:gap-4 lg:grid-cols-5">
-            {tiles.map((t, n) => {
-              const locked = !!t.module && !hasModule(t.module);
+            {tiles.map((tile, n) => {
+              const locked = !!tile.module && !hasModule(tile.module);
               return (
-                <li key={t.href} className="tile-in" style={{ "--i": n } as CSSProperties}>
+                <li key={tile.href} className="tile-in" style={{ "--i": n } as CSSProperties}>
                   <Link
-                    href={t.href}
+                    href={tile.href}
                     className="group relative flex aspect-square flex-col items-center justify-center gap-2.5 rounded-3xl border border-sky-100 bg-white p-2 text-center shadow-[0_1px_0_rgba(26,11,46,0.04)] transition hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-[0_10px_24px_-12px_rgba(90,0,201,0.45)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-200 active:scale-95"
                   >
-                    <TileIcon item={t} />
-                    <span className={`text-[13px] font-semibold leading-tight sm:text-sm ${locked ? "text-gray-500" : "text-ink"}`}>{t.label}</span>
+                    <TileIcon item={tile} />
+                    <span className={`text-[13px] font-semibold leading-tight sm:text-sm ${locked ? "text-gray-500" : "text-ink"}`}>{tile.label}</span>
                     {locked && (
-                      <span className="absolute right-2.5 top-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-gray-100" title="Non inclus dans votre forfait">
-                        <Lock className="h-3.5 w-3.5 text-gray-500" aria-label="Non inclus dans votre forfait" />
+                      <span className="absolute right-2.5 top-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-gray-100" title={t("common.notInPlan")}>
+                        <Lock className="h-3.5 w-3.5 text-gray-500" aria-label={t("common.notInPlan")} />
                       </span>
                     )}
-                    {t.badge && (
-                      <span className="absolute right-2.5 top-2.5 rounded-full bg-wax px-2 text-xs font-bold text-ink">{t.badge}</span>
+                    {tile.badge && (
+                      <span className="absolute right-2.5 top-2.5 rounded-full bg-wax px-2 text-xs font-bold text-ink">{tile.badge}</span>
                     )}
                   </Link>
                 </li>
@@ -111,7 +116,7 @@ export default function MenuPage() {
                   <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white sm:h-16 sm:w-16">
                     <ModuleIcon art="administration" icon={ShieldCheck} className="h-10 w-10 sm:h-11 sm:w-11" />
                   </span>
-                  <span className="text-[13px] font-semibold leading-tight sm:text-sm">Administration</span>
+                  <span className="text-[13px] font-semibold leading-tight sm:text-sm">{t("nav.admin")}</span>
                   {pending > 0 && <span className="absolute right-2.5 top-2.5 rounded-full bg-wax px-2 text-xs font-bold text-ink">{pending}</span>}
                 </Link>
               </li>
@@ -120,21 +125,22 @@ export default function MenuPage() {
         </nav>
       </main>
 
-      <footer className="relative flex items-center justify-center gap-2 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-sm">
+      <footer className="relative flex flex-wrap items-center justify-center gap-2 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-sm">
         <a
-          href={whatsappLink("Bonjour, j'ai besoin d'aide sur WURE.")}
+          href={whatsappLink(t("common.helpMessage"))}
           target="_blank"
           rel="noreferrer"
           className="flex items-center gap-2 rounded-xl px-3.5 py-2.5 font-medium text-gray-600 hover:bg-white hover:text-ink"
         >
-          <Headset className="h-4 w-4" /> Aide WhatsApp
+          <Headset className="h-4 w-4" /> {t("common.helpWhatsapp")}
         </a>
         <button
           onClick={() => signOutWithNotice()}
           className="flex items-center gap-2 rounded-xl px-3.5 py-2.5 font-medium text-red-600 hover:bg-white"
         >
-          <LogOut className="h-4 w-4" /> Déconnexion
+          <LogOut className="h-4 w-4" /> {t("common.signOut")}
         </button>
+        <LanguageSwitch />
       </footer>
     </div>
   );
