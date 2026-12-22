@@ -1,9 +1,9 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { CheckCircle2, AlertCircle } from "lucide-react";
+import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { CheckCircle2, AlertCircle, Info, WifiOff } from "lucide-react";
 
-type Tone = "success" | "error";
+type Tone = "success" | "error" | "info" | "offline";
 interface ToastItem {
   id: number;
   message: string;
@@ -27,6 +27,34 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const remove = useCallback((id: number) => setItems((list) => list.filter((t) => t.id !== id)), []);
 
+  // Ce qui échoue sans être traité par la page, et la perte de connexion, sont toujours signalés.
+  useEffect(() => {
+    let last = 0;
+    const onRejection = (e: PromiseRejectionEvent) => {
+      const reason = e.reason as { name?: string; message?: string } | undefined;
+      const msg = String(reason?.message ?? reason ?? "");
+      if (reason?.name === "AbortError" || /NEXT_|ResizeObserver|Load failed.*chunk/i.test(msg)) return;
+      if (Date.now() - last < 8000) return;
+      last = Date.now();
+      toast(
+        navigator.onLine
+          ? "Une action n'a pas abouti. Réessayez ; si le problème continue, contactez le support."
+          : "Pas de connexion internet : l'action n'a pas été enregistrée.",
+        "error",
+      );
+    };
+    const onOffline = () => toast("Vous êtes hors ligne : vos changements ne seront pas enregistrés tant que la connexion n'est pas revenue.", "offline");
+    const onOnline = () => toast("Connexion rétablie");
+    window.addEventListener("unhandledrejection", onRejection);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("unhandledrejection", onRejection);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [toast]);
+
   return (
     <ToastContext.Provider value={toast}>
       {children}
@@ -45,19 +73,21 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
 function Toast({ item, onDone }: { item: ToastItem; onDone: (id: number) => void }) {
   useEffect(() => {
-    const timer = setTimeout(() => onDone(item.id), item.tone === "error" ? 6000 : 3000);
+    const timer = setTimeout(() => onDone(item.id), item.tone === "success" ? 3000 : 6000);
     return () => clearTimeout(timer);
   }, [item, onDone]);
 
-  const Icon = item.tone === "error" ? AlertCircle : CheckCircle2;
+  const Icon = { success: CheckCircle2, error: AlertCircle, info: Info, offline: WifiOff }[item.tone];
+  const bad = item.tone === "error" || item.tone === "offline";
   return (
     <button
       onClick={() => onDone(item.id)}
       className={`toast-in pointer-events-auto flex max-w-md items-start gap-2.5 rounded-2xl px-4 py-3 text-left text-sm font-medium shadow-lg ${
-        item.tone === "error" ? "bg-red-600 text-white" : "bg-ink text-white"
+        bad ? "bg-red-600 text-white" : "bg-ink text-white"
       }`}
+      role={bad ? "alert" : undefined}
     >
-      <Icon className={`mt-0.5 h-[18px] w-[18px] shrink-0 ${item.tone === "error" ? "text-white" : "text-wax"}`} />
+      {createElement(Icon, { className: `mt-0.5 h-[18px] w-[18px] shrink-0 ${bad ? "text-white" : "text-wax"}`, "aria-hidden": true })}
       <span>{item.message}</span>
     </button>
   );

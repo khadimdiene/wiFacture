@@ -9,7 +9,7 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "Encaissez, suivez votre stock et envoyez vos factures depuis votre téléphone. En FCFA, avec Wave et Orange Money.",
     lang: "fr",
     dir: "ltr",
-    start_url: "/dashboard?source=app",
+    start_url: "/menu?source=app",
     scope: "/",
     display: "standalone",
     orientation: "portrait",

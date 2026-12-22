@@ -11,7 +11,7 @@ const AI_SEARCH = [
 
 // Pages de l'application (comptes connectés) : rien à indexer.
 const PRIVATE = [
-  "/api/", "/accounting", "/admin", "/cessions", "/contacts", "/dashboard", "/hr", "/inventory", "/invoices", "/logistics",
+  "/api/", "/accounting", "/admin", "/cessions", "/contacts", "/dashboard", "/hr", "/inventory", "/invoices", "/logistics", "/menu",
   "/manufacturing", "/orders", "/pos", "/purchases", "/quotes", "/reporting", "/settings", "/support", "/reset-password",
 ];
 

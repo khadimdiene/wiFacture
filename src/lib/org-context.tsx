@@ -117,7 +117,11 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     load();
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
-      if (event === "SIGNED_OUT") router.replace("/login");
+      if (event !== "SIGNED_OUT") return;
+      // Déconnexion demandée (bouton) ou session terminée d'elle-même : la page de connexion le dit.
+      const asked = sessionStorage.getItem(SIGNOUT_KEY) === "1";
+      sessionStorage.removeItem(SIGNOUT_KEY);
+      router.replace(asked ? "/login?fin=deconnexion" : "/login?fin=expiree");
     });
     return () => sub.subscription.unsubscribe();
   }, [load, router]);
@@ -157,7 +161,7 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
         await supabase.rpc("switch_organization", { p_org: id });
         localStorage.removeItem(STORE_KEY);
         await load();
-        router.push("/dashboard");
+        router.push("/menu");
       },
     };
   }, [ctx, stores, storeId, loading, error, load, router]);
@@ -172,6 +176,18 @@ export function useOrg() {
 }
 
 /** Message lisible pour les erreurs renvoyées par la base. */
+const SIGNOUT_KEY = "wure.signout";
+
+/** Déconnexion depuis le menu : la page de connexion confirme « Vous êtes déconnecté ». */
+export async function signOutWithNotice() {
+  sessionStorage.setItem(SIGNOUT_KEY, "1");
+  const { error } = await supabase.auth.signOut();
+  if (error) {
+    // Hors ligne ou serveur injoignable : la session locale est quand même effacée.
+    await supabase.auth.signOut({ scope: "local" });
+  }
+}
+
 export function friendlyError(message: string | undefined | null): string {
   if (!message) return "Une erreur est survenue. Réessayez.";
   if (message.includes("LIMITE_FORFAIT:")) return message.split("LIMITE_FORFAIT:")[1].trim();

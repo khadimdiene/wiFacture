@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Plus, Check, Pencil, Trash2, X } from "lucide-react";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 
 /** Catégories proposées tant que la boutique n'en a pas encore. */
 export const SUGGESTED_CATEGORIES = ["Alimentation", "Boissons", "Hygiène", "Cosmétiques", "Vêtements", "Téléphonie", "Quincaillerie"];
@@ -105,6 +106,16 @@ export function CategoryManager({
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
+  const [toRemove, setToRemove] = useState<string | null>(null);
+
+  const confirmRemove = async () => {
+    const c = toRemove;
+    setToRemove(null);
+    if (!c) return;
+    setBusy(c);
+    await onRemove(c);
+    setBusy(null);
+  };
 
   return (
     <div className="space-y-3">
@@ -175,11 +186,7 @@ export function CategoryManager({
                 <Pencil className="h-4 w-4" />
               </button>
               <button
-                onClick={async () => {
-                  setBusy(c);
-                  await onRemove(c);
-                  setBusy(null);
-                }}
+                onClick={() => setToRemove(c)}
                 disabled={busy === c}
                 className="flex h-9 w-9 items-center justify-center rounded-lg text-red-600 hover:bg-red-50 disabled:opacity-50"
                 aria-label={`Retirer la catégorie ${c}`}
@@ -192,6 +199,18 @@ export function CategoryManager({
       ))}
     </ul>
     )}
+    <ConfirmModal
+      isOpen={!!toRemove}
+      title={`Supprimer la catégorie « ${toRemove ?? ""} » ?`}
+      message={
+        toRemove && counts[toRemove]
+          ? `${counts[toRemove]} produit(s) n'auront plus de catégorie. Les produits eux-mêmes sont conservés.`
+          : "La catégorie est retirée de votre liste. Aucun produit n'est supprimé."
+      }
+      confirmLabel="Supprimer"
+      onConfirm={confirmRemove}
+      onCancel={() => setToRemove(null)}
+    />
     </div>
   );
 }

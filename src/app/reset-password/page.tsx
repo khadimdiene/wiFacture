@@ -38,7 +38,7 @@ export default function ResetPasswordPage() {
     setLoading(false);
     if (err) return setError(err.message);
     setDone(true);
-    setTimeout(() => router.replace("/dashboard"), 1500);
+    setTimeout(() => router.replace("/menu"), 1500);
   };
 
   const input = "h-12 w-full rounded-xl border border-gray-300 px-3.5 text-base focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-100";

@@ -9,6 +9,8 @@ import { Modal } from "@/components/ui/Modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { DatePicker } from "@/components/ui/DatePicker";
 import { supabase } from "@/lib/supabase";
+import { useToast } from "@/components/ui/Toast";
+import { friendlyError } from "@/lib/org-context";
 import { format } from "date-fns";
 
 interface Delivery {
@@ -25,6 +27,7 @@ export default function LogisticsPage() {
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const toast = useToast();
 
   useEffect(() => {
     const fetchDeliveries = async () => {
@@ -32,6 +35,7 @@ export default function LogisticsPage() {
         .from('deliveries')
         .select('*')
         .order('created_at', { ascending: false });
+      if (error) toast(`Chargement des livraisons impossible : ${friendlyError(error.message)}`, "error");
       if (!error && data) {
         setDeliveries(data.map((d: any) => ({
           id: d.id,
@@ -72,10 +76,15 @@ export default function LogisticsPage() {
       expected_date: form.expectedDate ? format(form.expectedDate, 'yyyy-MM-dd') : null,
     };
     const { data, error } = await supabase.from('deliveries').insert([newDelivery]).select().single();
-    if (!error && data) {
+    if (error || !data) {
+      toast(`Expédition non enregistrée : ${friendlyError(error?.message)}`, "error");
+      return;
+    }
+    if (data) {
       setDeliveries([{ id: data.id, reference: newDelivery.reference, customer: form.customer, address: form.address, status: 'en préparation', driver: 'Non assigné', expectedDate: newDelivery.expected_date || '' }, ...deliveries]);
       setIsCreateModalOpen(false);
       setForm({ customer: "", address: "", expectedDate: undefined });
+      toast(`Expédition ${newDelivery.reference} créée`);
     }
   };
 
@@ -94,13 +103,17 @@ export default function LogisticsPage() {
     e.preventDefault();
     if (editDelivery) {
       const formattedDate = editForm.expectedDate ? format(editForm.expectedDate, 'yyyy-MM-dd') : null;
-      await supabase.from('deliveries').update({
+      const { error } = await supabase.from('deliveries').update({
         customer: editForm.customer,
         address: editForm.address,
         expected_date: formattedDate,
         status: editForm.status,
         driver: editForm.driver,
       }).eq('id', editDelivery.id);
+      if (error) {
+        toast(`Modification non enregistrée : ${friendlyError(error.message)}`, "error");
+        return;
+      }
       setDeliveries(deliveries.map(d => d.id === editDelivery.id ? { 
         ...d, 
         customer: editForm.customer, 
@@ -110,14 +123,20 @@ export default function LogisticsPage() {
         driver: editForm.driver
       } : d));
       setEditDelivery(null);
+      toast("Expédition mise à jour");
     }
   };
 
   const confirmDelete = async () => {
     if (deleteTarget) {
-      await supabase.from('deliveries').delete().eq('id', deleteTarget.id);
-      setDeliveries(deliveries.filter(d => d.id !== deleteTarget.id));
+      const { error } = await supabase.from('deliveries').delete().eq('id', deleteTarget.id);
       setDeleteTarget(null);
+      if (error) {
+        toast(`Suppression impossible : ${friendlyError(error.message)}`, "error");
+        return;
+      }
+      setDeliveries(deliveries.filter(d => d.id !== deleteTarget.id));
+      toast(`Expédition ${deleteTarget.reference} supprimée`);
     }
   };
 

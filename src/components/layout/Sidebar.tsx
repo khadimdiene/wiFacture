@@ -5,8 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Lock, LogOut, ShieldAlert, Headset, ChevronDown } from "lucide-react";
 import { ModuleIcon } from "./ModuleIcon";
-import { supabase } from "@/lib/supabase";
-import { useOrg } from "@/lib/org-context";
+import { signOutWithNotice, useOrg } from "@/lib/org-context";
 import { whatsappLink } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 import { NAV_SECTIONS, isActive, type NavItem } from "./nav";
@@ -24,7 +23,9 @@ export function Sidebar() {
   return (
     <div className="flex h-full w-full flex-col border-r border-gray-200 bg-white">
       <div className="flex h-16 shrink-0 flex-col justify-center px-5">
-        <Wordmark className="h-7 text-ink" />
+        <Link href="/menu" aria-label="Menu des modules" className="w-fit">
+          <Wordmark className="h-7 text-ink" />
+        </Link>
         <p className="mt-0.5 truncate pl-1 text-xs text-gray-500">{org?.name}</p>
       </div>
 
@@ -108,7 +109,7 @@ export function Sidebar() {
             <p className="truncate text-xs text-gray-500">{email}</p>
           </div>
           <button
-            onClick={() => supabase.auth.signOut()}
+            onClick={() => signOutWithNotice()}
             className="rounded-md p-2 text-gray-400 hover:bg-gray-50 hover:text-ink"
             title="Se déconnecter"
             aria-label="Se déconnecter"

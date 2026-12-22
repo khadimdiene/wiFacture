@@ -12,6 +12,11 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Version déployée, inscrite dans la page et renvoyée par /api/version :
+  // quand elles diffèrent, l'application propose de passer à la nouvelle version.
+  env: {
+    APP_VERSION: (process.env.VERCEL_GIT_COMMIT_SHA ?? "dev").slice(0, 12),
+  },
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },

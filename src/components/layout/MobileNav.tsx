@@ -5,8 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ThemeSwitchRow } from "./ThemeToggle";
 import { LayoutDashboard, MonitorSmartphone, Box, FileText, LayoutGrid, Lock, X, LogOut, ShieldAlert, Headset } from "lucide-react";
-import { supabase } from "@/lib/supabase";
-import { useOrg } from "@/lib/org-context";
+import { signOutWithNotice, useOrg } from "@/lib/org-context";
 import { whatsappLink } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 import { NAV_SECTIONS, isActive } from "./nav";
@@ -173,7 +172,7 @@ export function MobileNav() {
                 <Headset className="h-4 w-4" /> Aide WhatsApp
               </a>
               <button
-                onClick={() => supabase.auth.signOut()}
+                onClick={() => signOutWithNotice()}
                 className="flex items-center justify-center gap-2 rounded-xl border border-gray-200 py-3 text-sm font-medium text-red-600"
               >
                 <LogOut className="h-4 w-4" /> Déconnexion

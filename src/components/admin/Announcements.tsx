@@ -5,6 +5,7 @@ import { Megaphone, Trash2, Mail } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { friendlyError } from "@/lib/org-context";
 import { useToast } from "@/components/ui/Toast";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 
 interface Row {
   id: string;
@@ -26,6 +27,7 @@ export function Announcements() {
   const [link, setLink] = useState("");
   const [email, setEmail] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [toDelete, setToDelete] = useState<Row | null>(null);
 
   const load = useCallback(async () => {
     const { data } = await supabase.from("announcements").select("id, title, body, link, created_at, emailed_at").order("created_at", { ascending: false }).limit(50);
@@ -69,7 +71,7 @@ export function Announcements() {
   };
 
   const remove = async (r: Row) => {
-    if (!window.confirm(`Supprimer l'annonce « ${r.title} » ? Elle disparaît des notifications.`)) return;
+    setToDelete(null);
     const { error } = await supabase.rpc("admin_delete_announcement", { p_id: r.id });
     if (error) return toast(friendlyError(error.message), "error");
     toast("Annonce supprimée");
@@ -120,7 +122,7 @@ export function Announcements() {
                         <Mail className="h-4 w-4" />
                       </button>
                     )}
-                    <button onClick={() => remove(r)} className="flex h-9 w-9 items-center justify-center rounded-lg text-red-600 hover:bg-red-50" aria-label="Supprimer l'annonce">
+                    <button onClick={() => setToDelete(r)} className="flex h-9 w-9 items-center justify-center rounded-lg text-red-600 hover:bg-red-50" aria-label="Supprimer l'annonce">
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
@@ -131,6 +133,14 @@ export function Announcements() {
           </ul>
         )}
       </section>
+      <ConfirmModal
+        isOpen={!!toDelete}
+        title="Supprimer cette annonce ?"
+        message={`« ${toDelete?.title ?? ""} » disparaîtra des notifications de tous les utilisateurs. Cette action est définitive.`}
+        confirmLabel="Supprimer"
+        onConfirm={() => toDelete && remove(toDelete)}
+        onCancel={() => setToDelete(null)}
+      />
     </div>
   );
 }

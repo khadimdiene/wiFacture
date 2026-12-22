@@ -11,6 +11,7 @@ import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { useToast } from "@/components/ui/Toast";
+import { friendlyError } from "@/lib/org-context";
 
 interface Purchase {
   id: string;
@@ -53,9 +54,14 @@ export default function PurchasesPage() {
 
   const confirmDelete = async () => {
     if (deleteTarget) {
-      await supabase.from('purchases').delete().eq('id', deleteTarget.id);
-      setPurchases(purchases.filter(p => p.id !== deleteTarget.id));
+      const { error } = await supabase.from('purchases').delete().eq('id', deleteTarget.id);
       setDeleteTarget(null);
+      if (error) {
+        toast(`Suppression impossible : ${friendlyError(error.message)}`, "error");
+        return;
+      }
+      setPurchases(purchases.filter(p => p.id !== deleteTarget.id));
+      toast(`Achat ${deleteTarget.reference} supprimé`);
     }
   };
 
@@ -91,12 +97,13 @@ export default function PurchasesPage() {
       if (error.code === '23505') {
         toast("Erreur : Cette référence existe déjà. Veuillez éviter les doublons ou réessayer.", "error");
       } else {
-        toast("Une erreur est survenue lors de l'enregistrement.", "error");
+        toast(`Achat non enregistré : ${friendlyError(error.message)}`, "error");
       }
     } else if (data) {
       setPurchases([{ id: data.id, ...newPurchase }, ...purchases]);
       setIsCreateModalOpen(false);
       setForm({ supplier: "", item_name: "", quantity: 1, unit: "Pièce", amount: "", status: "en attente" });
+      toast(`Achat ${newPurchase.reference} enregistré`);
     }
   };
 
@@ -114,18 +121,24 @@ export default function PurchasesPage() {
         amount: Number(editForm.amount)
       }).eq('id', editPurchase.id).select().single();
       
-      if (!error && data) {
-        setPurchases(purchases.map(p => p.id === editPurchase.id ? { ...p, ...data } : p));
-        setEditPurchase(null);
+      if (error || !data) {
+        toast(`Modification non enregistrée : ${friendlyError(error?.message)}`, "error");
+        return;
       }
+      setPurchases(purchases.map(p => p.id === editPurchase.id ? { ...p, ...data } : p));
+      setEditPurchase(null);
+      toast("Achat mis à jour");
     }
   };
 
   const changeStatus = async (id: string, newStatus: Purchase["status"]) => {
     const { error } = await supabase.from('purchases').update({ status: newStatus }).eq('id', id);
-    if (!error) {
-      setPurchases(purchases.map(p => p.id === id ? { ...p, status: newStatus } : p));
+    if (error) {
+      toast(`Statut non modifié : ${friendlyError(error.message)}`, "error");
+      return;
     }
+    setPurchases(purchases.map(p => p.id === id ? { ...p, status: newStatus } : p));
+    toast(`Statut : ${newStatus}`);
   };
 
   return (

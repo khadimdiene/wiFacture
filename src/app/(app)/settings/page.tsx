@@ -137,7 +137,8 @@ function CompanyTab() {
     }
     companyChanged();
     if (!err && org && form.legal_name && form.legal_name !== org.name) {
-      await supabase.from("organizations").update({ name: form.legal_name }).eq("id", org.id);
+      const { error: nameErr } = await supabase.from("organizations").update({ name: form.legal_name }).eq("id", org.id);
+      if (nameErr) setError(`Informations enregistrées, mais le nom de l'espace n'a pas changé : ${friendlyError(nameErr.message)}`);
       refresh();
     }
     setSaving(false);

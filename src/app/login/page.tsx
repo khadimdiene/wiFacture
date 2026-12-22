@@ -4,7 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowLeft, Eye, EyeOff, Headset, MailCheck, Building2, Store, UserRound } from "lucide-react";
+import { ArrowLeft, Clock, Eye, EyeOff, Headset, LogOut, MailCheck, Building2, Store, UserRound } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { ROLE_LABELS, TRIAL_DAYS, whatsappLink } from "@/lib/plans";
 import { Turnstile, TURNSTILE_SITE_KEY } from "@/components/auth/Turnstile";
@@ -54,6 +54,9 @@ function AuthContent() {
   const [captchaKey, setCaptchaKey] = useState(0);
   const [resendIn, setResendIn] = useState(0);
 
+  // Retour après une déconnexion : /login?fin=deconnexion (bouton) ou /login?fin=expiree (session terminée).
+  const ended = params.get("fin");
+
   // Lien d'invitation : /login?invite=<jeton>
   const rawInvite = params.get("invite") ?? "";
   const inviteToken = UUID_RE.test(rawInvite) ? rawInvite : null;
@@ -75,7 +78,7 @@ function AuthContent() {
     const { error: err } = await supabase.auth.resend({
       type: "signup",
       email: email.trim(),
-      options: { emailRedirectTo: `${window.location.origin}/dashboard` },
+      options: { emailRedirectTo: `${window.location.origin}/menu` },
     });
     if (err) setError(translateAuthError(err.message));
     else setResendIn(60);
@@ -87,7 +90,7 @@ function AuthContent() {
       if (!data.session) return;
       // Déjà connecté avec un lien d'invitation : on propose de rejoindre l'entreprise.
       if (rawInvite) setSessionEmail(data.session.user.email ?? "");
-      else router.replace("/dashboard");
+      else router.replace("/menu");
     });
   }, [params, router, rawInvite]);
 
@@ -105,7 +108,7 @@ function AuthContent() {
   const signInWithGoogle = async () => {
     setError("");
     setGoogleBusy(true);
-    const back = inviteToken ? `${window.location.origin}/login?invite=${inviteToken}` : `${window.location.origin}/dashboard`;
+    const back = inviteToken ? `${window.location.origin}/login?invite=${inviteToken}` : `${window.location.origin}/menu`;
     const { error: err } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: { redirectTo: back, queryParams: { prompt: "select_account" } },
@@ -141,7 +144,7 @@ function AuthContent() {
       setError(err.message);
       return false;
     }
-    router.replace("/dashboard");
+    router.replace("/menu");
     return true;
   };
 
@@ -180,12 +183,12 @@ function AuthContent() {
               invite && inviteToken
                 ? { full_name: fullName.trim(), phone: phone.trim(), invite_token: inviteToken }
                 : { full_name: fullName.trim(), company_name: company.trim(), phone: phone.trim() },
-            emailRedirectTo: `${window.location.origin}/dashboard`,
+            emailRedirectTo: `${window.location.origin}/menu`,
             captchaToken,
           },
         });
         if (err) throw err;
-        if (data.session) router.replace("/dashboard");
+        if (data.session) router.replace("/menu");
         else {
           setSent("confirm");
           setResendIn(60);
@@ -194,14 +197,14 @@ function AuthContent() {
         const { error: err } = await supabase.auth.signInWithPassword({ email: email.trim(), password, options: { captchaToken } });
         if (err) throw err;
         if (invite && inviteToken) await acceptInvite();
-        else router.replace("/dashboard");
+        else router.replace("/menu");
       } else if (mode === "magic") {
         // Lien de connexion sans mot de passe (comptes existants uniquement).
         const { error: err } = await supabase.auth.signInWithOtp({
           email: email.trim(),
           options: {
             shouldCreateUser: false,
-            emailRedirectTo: inviteToken ? `${window.location.origin}/login?invite=${inviteToken}` : `${window.location.origin}/dashboard`,
+            emailRedirectTo: inviteToken ? `${window.location.origin}/login?invite=${inviteToken}` : `${window.location.origin}/menu`,
             captchaToken,
           },
         });
@@ -252,6 +255,19 @@ function AuthContent() {
             <Wordmark className="h-11 text-ink" />
           </div>
 
+          {ended && !sent && !inviteToken && (
+            <p
+              role="status"
+              className={`mb-6 flex items-start gap-2.5 rounded-2xl px-4 py-3 text-sm ${
+                ended === "expiree" ? "bg-wax-light text-amber-900" : "bg-sky-50 text-sky-900"
+              }`}
+            >
+              {ended === "expiree" ? <Clock className="mt-0.5 h-4 w-4 shrink-0" /> : <LogOut className="mt-0.5 h-4 w-4 shrink-0" />}
+              {ended === "expiree"
+                ? "Votre session a expiré. Reconnectez-vous pour reprendre là où vous en étiez."
+                : "Vous êtes déconnecté. À bientôt sur WURE !"}
+            </p>
+          )}
           {inviteState === "ok" && invite && !sent && (
             <div className="mb-6 rounded-2xl border border-sky-200 bg-sky-50 p-4">
               <p className="text-xs font-medium text-sky-800">Vous êtes invité à rejoindre</p>

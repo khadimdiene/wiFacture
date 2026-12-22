@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { AlertTriangle, Info, Trash2 } from "lucide-react";
 
 interface ConfirmModalProps {
   isOpen: boolean;
@@ -26,9 +27,9 @@ export function ConfirmModal({
   if (!isOpen) return null;
 
   const colors = {
-    danger: { bg: "bg-red-100", text: "text-red-600", btn: "bg-red-600 hover:bg-red-700 text-white", icon: "🗑️" },
-    warning: { bg: "bg-amber-100", text: "text-amber-600", btn: "bg-amber-500 hover:bg-amber-600 text-white", icon: "⚠️" },
-    info: { bg: "bg-sky-100", text: "text-sky-600", btn: "bg-sky-500 hover:bg-sky-600 text-white", icon: "ℹ️" },
+    danger: { bg: "bg-red-100 ring-8 ring-red-50", text: "text-red-600", btn: "bg-red-600 hover:bg-red-700 text-white", Icon: Trash2 },
+    warning: { bg: "bg-amber-100 ring-8 ring-amber-50", text: "text-amber-700", btn: "bg-amber-500 hover:bg-amber-600 text-white", Icon: AlertTriangle },
+    info: { bg: "bg-sky-100 ring-8 ring-sky-50", text: "text-sky-700", btn: "bg-sky-700 hover:bg-sky-800 text-white", Icon: Info },
   }[variant];
 
   return (
@@ -36,8 +37,8 @@ export function ConfirmModal({
       <div className="fixed inset-0 bg-ink/50" onClick={onCancel} />
       <div className="pb-safe relative z-[201] w-full sm:max-w-sm bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl p-6 sm:m-4">
         <div className="flex flex-col items-center text-center space-y-4">
-          <div className={`w-14 h-14 rounded-full ${colors.bg} flex items-center justify-center text-2xl`}>
-            {colors.icon}
+          <div className={`w-14 h-14 rounded-full ${colors.bg} ${colors.text} flex items-center justify-center`}>
+            {React.createElement(colors.Icon, { className: "h-7 w-7", "aria-hidden": true })}
           </div>
           <div>
             <h3 className="text-lg font-bold text-gray-900">{title}</h3>

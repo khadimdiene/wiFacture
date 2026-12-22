@@ -8,6 +8,8 @@ import { formatCurrency, formatDate } from "@/lib/utils";
 import { Modal } from "@/components/ui/Modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { supabase } from "@/lib/supabase";
+import { useToast } from "@/components/ui/Toast";
+import { friendlyError } from "@/lib/org-context";
 
 interface Quote {
   id: string;
@@ -24,6 +26,7 @@ export default function QuotesPage() {
   const [quotes, setQuotes] = useState<Quote[]>(initialQuotes);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const toast = useToast();
 
   useEffect(() => {
     const fetchQuotes = async () => {
@@ -31,6 +34,7 @@ export default function QuotesPage() {
         .from('quotes')
         .select('*')
         .order('created_at', { ascending: false });
+      if (error) toast(`Chargement des devis impossible : ${friendlyError(error.message)}`, "error");
       if (!error && data) {
         setQuotes(data.map((q: any) => ({
           id: q.id,
@@ -62,16 +66,21 @@ export default function QuotesPage() {
 
   const confirmDelete = async () => {
     if (deleteTarget) {
-      await supabase.from('quotes').delete().eq('id', deleteTarget.id);
-      setQuotes(quotes.filter(q => q.id !== deleteTarget.id));
+      const { error } = await supabase.from('quotes').delete().eq('id', deleteTarget.id);
       setDeleteTarget(null);
+      if (error) {
+        toast(`Suppression impossible : ${friendlyError(error.message)}`, "error");
+        return;
+      }
+      setQuotes(quotes.filter(q => q.id !== deleteTarget.id));
+      toast(`Devis ${deleteTarget.reference} supprimé`);
     }
   };
 
   const [createForm, setCreateForm] = useState({ customer: "", amount: "" });
 
   const handleCreate = async () => {
-    if (!createForm.customer || !createForm.amount) return;
+    if (!createForm.customer || !createForm.amount) return toast("Indiquez le client et le montant", "error");
     const newQuote = {
       reference: `DEV-${new Date().getFullYear()}-${String(quotes.length + 1).padStart(3, '0')}`,
       customer: createForm.customer,
@@ -80,11 +89,14 @@ export default function QuotesPage() {
       status: 'En attente' as const,
     };
     const { data, error } = await supabase.from('quotes').insert([newQuote]).select().single();
-    if (!error && data) {
-      setQuotes([{ id: data.id, ...newQuote }, ...quotes]);
-      setCreateForm({ customer: "", amount: "" });
-      setIsCreateModalOpen(false);
+    if (error || !data) {
+      toast(`Devis non enregistré : ${friendlyError(error?.message)}`, "error");
+      return;
     }
+    setQuotes([{ id: data.id, ...newQuote }, ...quotes]);
+    setCreateForm({ customer: "", amount: "" });
+    setIsCreateModalOpen(false);
+    toast(`Devis ${newQuote.reference} enregistré`);
   };
 
   return (

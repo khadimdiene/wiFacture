@@ -13,7 +13,9 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { InstallAppBanner } from "@/components/pwa/InstallApp";
 import { TrialEndedModal } from "@/components/billing/TrialEndedModal";
+import { UpdateNotifier } from "./UpdateNotifier";
 import { useAppTheme } from "@/lib/theme";
+import { Logo } from "@/components/ui/Logo";
 
 export function Shell({ children }: { children: React.ReactNode }) {
   return (
@@ -27,7 +29,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
 function ShellInner({ children }: { children: React.ReactNode }) {
   const { loading, error } = useOrg();
+  const pathname = usePathname();
   useAppTheme();
+
+  if (loading && pathname === "/menu") {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-[var(--background)]">
+        <Logo className="h-12 w-12 animate-pulse" />
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -56,6 +67,17 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     );
   }
 
+  // Menu d'accueil façon lanceur : plein écran, sans barre latérale ni onglets.
+  if (pathname === "/menu") {
+    return (
+      <>
+        {children}
+        <TrialEndedModal />
+        <UpdateNotifier />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[var(--background)]">
       <TableCards />
@@ -74,6 +96,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
       </div>
       <MobileNav />
       <TrialEndedModal />
+      <UpdateNotifier />
     </div>
   );
 }

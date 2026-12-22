@@ -1,7 +1,9 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
+import Link from "next/link";
 import { Store as StoreIcon, Building2, ChevronDown, ArrowLeft } from "lucide-react";
+import { Logo } from "@/components/ui/Logo";
 import { useOrg } from "@/lib/org-context";
 import { titleForPath } from "./nav";
 import { PlanBadge } from "./PlanBadge";
@@ -61,7 +63,7 @@ function BackButton() {
   const router = useRouter();
   const back = () => {
     if (window.history.length > 1) router.back();
-    else router.push("/dashboard");
+    else router.push("/menu");
   };
   return (
     <button
@@ -72,6 +74,21 @@ function BackButton() {
     >
       <ArrowLeft className="h-5 w-5" />
     </button>
+  );
+}
+
+/** Retour au menu d'accueil (les modules en icônes). */
+function MenuButton() {
+  return (
+    <Link
+      href="/menu"
+      className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-2 text-sm font-semibold text-ink hover:bg-gray-100"
+      aria-label="Menu des modules"
+      title="Menu des modules"
+    >
+      <Logo className="h-6 w-6" />
+      <span className="hidden lg:inline">Menu</span>
+    </Link>
   );
 }
 
@@ -91,6 +108,7 @@ export function Topbar() {
           <p className="truncate text-xs text-gray-500">{org?.name}</p>
         </div>
         <StoreSwitcher compact />
+        <MenuButton />
         <NotificationBell />
       </div>
 
@@ -103,6 +121,7 @@ export function Topbar() {
           <StoreSwitcher />
           <PlanBadge />
           <ThemeToggle />
+          <MenuButton />
           <NotificationBell />
         </div>
       </div>

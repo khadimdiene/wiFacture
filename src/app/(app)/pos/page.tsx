@@ -256,7 +256,17 @@ export default function PosPage() {
       return null;
     }
     const closed = data as CashSession;
-    toast("Fermeture de caisse enregistrée");
+    const gap = closed?.counted_cash != null && closed?.expected_cash != null ? Number(closed.counted_cash) - Number(closed.expected_cash) : null;
+    toast(
+      gap === null
+        ? "Caisse fermée : la session est terminée"
+        : gap === 0
+          ? "Caisse fermée : la caisse est juste"
+          : gap < 0
+            ? `Caisse fermée : il manque ${formatCurrency(-gap)}`
+            : `Caisse fermée : ${formatCurrency(gap)} en trop`,
+      gap !== null && gap < 0 ? "info" : "success",
+    );
     setSession(null);
     setSales([]);
     setLastClosed(closed);

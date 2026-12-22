@@ -9,6 +9,8 @@ import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { Plus, Search, Edit2, Trash2, Repeat, CheckCircle, Smartphone } from "lucide-react";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
+import { useToast } from "@/components/ui/Toast";
+import { friendlyError } from "@/lib/org-context";
 
 export function CessionList() {
   const [cessions, setCessions] = useState<any[]>([]);
@@ -20,6 +22,7 @@ export function CessionList() {
   const [paymentTarget, setPaymentTarget] = useState<any | null>(null);
   const [paymentAmount, setPaymentAmount] = useState<number | "">("");
   const [loading, setLoading] = useState(true);
+  const toast = useToast();
 
   const [formData, setFormData] = useState({
     client_id: "",
@@ -35,6 +38,7 @@ export function CessionList() {
         supabase.from("consignments").select(`*, client:clients(name)`).order("created_at", { ascending: false }),
         supabase.from("clients").select("id, name").order("name")
       ]);
+      if (cessionsRes.error) toast(`Chargement des cessions impossible : ${friendlyError(cessionsRes.error.message)}`, "error");
       if (cessionsRes.data) setCessions(cessionsRes.data);
       if (clientsRes.data) setClients(clientsRes.data);
       setLoading(false);
@@ -78,9 +82,12 @@ export function CessionList() {
     if (editingCession) {
       const payload = { ...formData, total_amount };
       const { data, error } = await supabase.from("consignments").update(payload).eq("id", editingCession.id).select(`*, client:clients(name)`).single();
-      if (!error && data) {
-        setCessions(cessions.map(c => c.id === editingCession.id ? data : c));
+      if (error || !data) {
+        toast(`Modification non enregistrée : ${friendlyError(error?.message)}`, "error");
+        return;
       }
+      setCessions(cessions.map(c => c.id === editingCession.id ? data : c));
+      toast("Cession mise à jour");
     } else {
       const payload = {
         ...formData,
@@ -89,18 +96,26 @@ export function CessionList() {
         paid_amount: 0
       };
       const { data, error } = await supabase.from("consignments").insert([payload]).select(`*, client:clients(name)`).single();
-      if (!error && data) {
-        setCessions([data, ...cessions]);
+      if (error || !data) {
+        toast(`Cession non enregistrée : ${friendlyError(error?.message)}`, "error");
+        return;
       }
+      setCessions([data, ...cessions]);
+      toast(`Cession ${payload.reference} enregistrée`);
     }
     setIsModalOpen(false);
   };
 
   const handleDeleteConfirm = async () => {
     if (deleteTarget) {
-      await supabase.from("consignments").delete().eq("id", deleteTarget.id);
-      setCessions(cessions.filter(c => c.id !== deleteTarget.id));
+      const { error } = await supabase.from("consignments").delete().eq("id", deleteTarget.id);
       setDeleteTarget(null);
+      if (error) {
+        toast(`Suppression impossible : ${friendlyError(error.message)}`, "error");
+        return;
+      }
+      setCessions(cessions.filter(c => c.id !== deleteTarget.id));
+      toast(`Cession ${deleteTarget.reference} supprimée`);
     }
   };
 
@@ -117,18 +132,24 @@ export function CessionList() {
       status: newStatus
     }).eq("id", paymentTarget.id).select(`*, client:clients(name)`).single();
 
-    if (!error && data) {
-      setCessions(cessions.map(c => c.id === paymentTarget.id ? data : c));
+    if (error || !data) {
+      toast(`Paiement non enregistré : ${friendlyError(error?.message)}`, "error");
+      return;
     }
+    setCessions(cessions.map(c => c.id === paymentTarget.id ? data : c));
+    toast(`Paiement de ${formatCurrency(Number(paymentAmount))} enregistré`);
     setPaymentTarget(null);
     setPaymentAmount("");
   };
 
   const handleStatusChange = async (id: string, newStatus: string) => {
     const { data, error } = await supabase.from("consignments").update({ status: newStatus }).eq("id", id).select(`*, client:clients(name)`).single();
-    if (!error && data) {
-      setCessions(cessions.map(c => c.id === id ? data : c));
+    if (error || !data) {
+      toast(`Statut non modifié : ${friendlyError(error?.message)}`, "error");
+      return;
     }
+    setCessions(cessions.map(c => c.id === id ? data : c));
+    toast(`Statut : ${newStatus}`);
   };
 
   if (loading) {

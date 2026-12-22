@@ -13,6 +13,7 @@ import { RevenueDashboard } from "@/components/admin/RevenueDashboard";
 import { CrmBoard } from "@/components/admin/CrmBoard";
 import { Announcements } from "@/components/admin/Announcements";
 import { useToast } from "@/components/ui/Toast";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 
 interface OrgRow {
   id: string;
@@ -86,6 +87,7 @@ export default function AdminPage() {
   const toast = useToast();
   const [lastCampaign, setLastCampaign] = useState<Record<string, string>>({});
   const [campaignBusy, setCampaignBusy] = useState(false);
+  const [confirmCampaign, setConfirmCampaign] = useState(false);
   const [tickets, setTickets] = useState<AdminTicket[]>([]);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -159,7 +161,6 @@ export default function AdminPage() {
 
   const freeTargets = rows.filter((r) => r.effective_plan === "gratuit" && r.status === "actif" && r.owner_email);
   const runCampaign = async () => {
-    if (!window.confirm(`Envoyer un email « Passez au forfait Pro » à ${freeTargets.length} entreprise(s) gratuite(s) ? Celles déjà relancées cette semaine sont ignorées.`)) return;
     setCampaignBusy(true);
     try {
       const { data: sess } = await supabase.auth.getSession();
@@ -303,7 +304,7 @@ export default function AdminPage() {
                 </p>
               </div>
               <button
-                onClick={runCampaign}
+                onClick={() => setConfirmCampaign(true)}
                 disabled={campaignBusy || freeTargets.length === 0}
                 className="h-11 shrink-0 rounded-xl bg-ink px-4 text-sm font-semibold text-white hover:bg-ink/90 disabled:opacity-50"
               >
@@ -383,6 +384,18 @@ export default function AdminPage() {
           }}
         />
       )}
+      <ConfirmModal
+        isOpen={confirmCampaign}
+        variant="warning"
+        title="Envoyer la relance par email ?"
+        message={`Un email « Passez au forfait Pro » part vers ${freeTargets.length} entreprise(s) gratuite(s). Celles déjà relancées cette semaine sont ignorées.`}
+        confirmLabel="Envoyer"
+        onConfirm={() => {
+          setConfirmCampaign(false);
+          runCampaign();
+        }}
+        onCancel={() => setConfirmCampaign(false)}
+      />
     </div>
   );
 }

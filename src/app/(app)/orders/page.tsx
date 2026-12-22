@@ -8,6 +8,8 @@ import { formatCurrency, formatDate } from "@/lib/utils";
 import { Modal } from "@/components/ui/Modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { supabase } from "@/lib/supabase";
+import { useToast } from "@/components/ui/Toast";
+import { friendlyError } from "@/lib/org-context";
 
 interface Order {
   id: string;
@@ -24,6 +26,7 @@ export default function OrdersPage() {
   const [orders, setOrders] = useState<Order[]>(initialOrders);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const toast = useToast();
 
   useEffect(() => {
     const fetchOrders = async () => {
@@ -31,6 +34,7 @@ export default function OrdersPage() {
         .from('orders')
         .select('*')
         .order('created_at', { ascending: false });
+      if (error) toast(`Chargement des commandes impossible : ${friendlyError(error.message)}`, "error");
       if (!error && data) {
         setOrders(data.map((o: any) => ({
           id: o.id,
@@ -63,14 +67,19 @@ export default function OrdersPage() {
 
   const confirmDelete = async () => {
     if (deleteTarget) {
-      await supabase.from('orders').delete().eq('id', deleteTarget.id);
-      setOrders(orders.filter(o => o.id !== deleteTarget.id));
+      const { error } = await supabase.from('orders').delete().eq('id', deleteTarget.id);
       setDeleteTarget(null);
+      if (error) {
+        toast(`Suppression impossible : ${friendlyError(error.message)}`, "error");
+        return;
+      }
+      setOrders(orders.filter(o => o.id !== deleteTarget.id));
+      toast(`Commande ${deleteTarget.reference} supprimée`);
     }
   };
 
   const handleCreate = async () => {
-    if (!createForm.customer || !createForm.amount) return;
+    if (!createForm.customer || !createForm.amount) return toast("Indiquez le client et le montant", "error");
     const newOrder = {
       reference: `BC-${new Date().getFullYear()}-${String(orders.length + 1).padStart(3, '0')}`,
       customer: createForm.customer,
@@ -79,10 +88,15 @@ export default function OrdersPage() {
       status: 'En cours' as const,
     };
     const { data, error } = await supabase.from('orders').insert([newOrder]).select().single();
-    if (!error && data) {
+    if (error || !data) {
+      toast(`Commande non enregistrée : ${friendlyError(error?.message)}`, "error");
+      return;
+    }
+    if (data) {
       setOrders([{ id: data.id, ...newOrder }, ...orders]);
       setCreateForm({ customer: "", amount: "" });
       setIsCreateModalOpen(false);
+      toast(`Commande ${newOrder.reference} enregistrée`);
     }
   };
 
