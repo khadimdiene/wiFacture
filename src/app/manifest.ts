@@ -1,11 +1,11 @@
 import type { MetadataRoute } from "next";
 
-// Rend WiFacture installable comme une application (Android, ordinateur, iPhone via « Sur l'écran d'accueil »).
+// Rend WURE installable comme une application (Android, ordinateur, iPhone via « Sur l'écran d'accueil »).
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/",
-    name: "WiFacture — Caisse, stock et factures",
-    short_name: "WiFacture",
+    name: "WURE — Caisse, stock et factures",
+    short_name: "WURE",
     description: "Encaissez, suivez votre stock et envoyez vos factures depuis votre téléphone. En FCFA, avec Wave et Orange Money.",
     lang: "fr",
     dir: "ltr",
@@ -13,8 +13,8 @@ export default function manifest(): MetadataRoute.Manifest {
     scope: "/",
     display: "standalone",
     orientation: "portrait",
-    background_color: "#f7f5fb",
-    theme_color: "#8200cb",
+    background_color: "#f7f3fb",
+    theme_color: "#6a00e0",
     categories: ["business", "finance", "productivity"],
     icons: [
       { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },

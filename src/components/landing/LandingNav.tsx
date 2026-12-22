@@ -3,14 +3,16 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Menu, X } from "lucide-react";
-import { Logo } from "@/components/ui/Logo";
+import { Wordmark } from "@/components/ui/Logo";
 import { InstallAppButton } from "@/components/pwa/InstallApp";
 
+// Adresses complètes (« /#… ») : le menu sert aussi sur les pages solutions.
 const LINKS = [
-  { href: "#fonctions", label: "Fonctions" },
-  { href: "#entreprise", label: "Plusieurs boutiques" },
-  { href: "#tarifs", label: "Tarifs" },
-  { href: "#questions", label: "Questions" },
+  { href: "/#fonctions", label: "Fonctions" },
+  { href: "/#solutions", label: "Solutions" },
+  { href: "/#entreprise", label: "Plusieurs boutiques" },
+  { href: "/#tarifs", label: "Tarifs" },
+  { href: "/#questions", label: "Questions" },
 ];
 
 export function LandingNav() {
@@ -18,9 +20,8 @@ export function LandingNav() {
   return (
     <header className="sticky top-0 z-50 border-b border-sky-900/10 bg-white/95 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5">
-        <Link href="/" className="flex items-center gap-2.5">
-          <Logo className="h-9 w-9" />
-          <span className="font-display text-xl font-bold text-sky-900">WiFacture</span>
+        <Link href="/" aria-label="WURE, accueil">
+          <Wordmark className="h-9 text-ink" />
         </Link>
 
         <nav className="hidden items-center gap-7 md:flex" aria-label="Sections">

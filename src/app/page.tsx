@@ -1,14 +1,28 @@
 import Image from "next/image";
 import Link from "next/link";
-import { Check, Mail, Phone, MessageCircle } from "lucide-react";
+import { Check } from "lucide-react";
 import { LandingNav } from "@/components/landing/LandingNav";
 import { Pricing } from "@/components/landing/Pricing";
-import { TRIAL_DAYS, whatsappLink } from "@/lib/plans";
-import { Logo } from "@/components/ui/Logo";
+import { SiteFooter } from "@/components/landing/SiteFooter";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { TRIAL_DAYS } from "@/lib/plans";
+import { SITE_URL } from "@/lib/site";
+import { SOLUTIONS, TAGLINE, faqLd, organizationLd, softwareLd } from "@/lib/seo";
 
 export default function LandingPage() {
   return (
     <div className="bg-white text-ink">
+      <JsonLd
+        data={{
+          "@context": "https://schema.org",
+          "@graph": [
+            organizationLd(),
+            { "@type": "WebSite", "@id": `${SITE_URL}/#site`, url: SITE_URL, name: "WURE", inLanguage: "fr", publisher: { "@id": `${SITE_URL}/#organisation` } },
+            softwareLd(),
+            faqLd(FAQ),
+          ],
+        }}
+      />
       <LandingNav />
 
       {/* ═══════════ Ouverture : le marché + le ticket qui s'imprime ═══════════ */}
@@ -26,10 +40,10 @@ export default function LandingPage() {
         <div className="mx-auto grid max-w-6xl gap-10 px-5 pb-16 pt-14 lg:grid-cols-[1.15fr_0.85fr] lg:items-center lg:pb-24 lg:pt-20">
           <div className="text-white">
             <h1 className="max-w-xl font-display text-[2.6rem] font-bold leading-[1.02] tracking-tight sm:text-6xl lg:text-[4.25rem]">
-              Votre boutique tient dans votre poche.
+              {TAGLINE}.
             </h1>
             <p className="mt-6 max-w-lg text-lg leading-relaxed text-sky-100">
-              Encaissez en espèces, Wave ou Orange Money, suivez votre stock et envoyez vos factures. Tout depuis votre téléphone, en FCFA.
+              WURE réunit la facturation, la caisse et la gestion de stock de votre commerce. Encaissez en espèces, Wave ou Orange Money et envoyez vos factures, depuis votre téléphone, en FCFA.
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <Link href="/login?tab=register" className="rounded-2xl bg-wax px-7 py-4 text-center text-base font-semibold text-ink hover:bg-wax-dark">
@@ -57,7 +71,7 @@ export default function LandingPage() {
             {/* Encaisser */}
             <Feature
               title="Encaisser en trois touches"
-              text="Touchez les produits, choisissez espèces, Wave, Orange Money ou carte, et c'est encaissé. WiFacture calcule la monnaie à rendre et imprime le ticket."
+              text="Touchez les produits, choisissez espèces, Wave, Orange Money ou carte, et c'est encaissé. WURE calcule la monnaie à rendre et imprime le ticket."
               points={["Monnaie à rendre calculée", "Ticket imprimable ou partagé", "Ventes du jour toujours à jour"]}
               media={<CashMock />}
             />
@@ -74,7 +88,7 @@ export default function LandingPage() {
             {/* Suivre */}
             <Feature
               title="Votre chiffre du jour, où que vous soyez"
-              text="Au marché, chez un fournisseur ou à la maison : ouvrez WiFacture et voyez ce que chaque boutique a encaissé. Les factures impayées sont repérées pour vous."
+              text="Au marché, chez un fournisseur ou à la maison : ouvrez WURE et voyez ce que chaque boutique a encaissé. Les factures impayées sont repérées pour vous."
               points={["Encaissements par boutique et par moyen de paiement", "Factures et devis avec votre logo", "Relances des factures en retard"]}
               media={<PhotoWithNote src="/images/commercant-telephone.jpg" alt="Commerçant souriant consultant son téléphone" note={<DayNote />} />}
             />
@@ -120,6 +134,29 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* ═══════════ Un logiciel pour tout le business (liens vers les pages solutions) ═══════════ */}
+      <section id="solutions" className="scroll-mt-16 px-5 py-20 lg:py-28">
+        <div className="mx-auto max-w-6xl">
+          <h2 className="max-w-2xl font-display text-4xl font-bold leading-tight tracking-tight text-sky-900 sm:text-5xl">
+            Un seul logiciel pour gérer tout votre business.
+          </h2>
+          <ul className="mt-12 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            {SOLUTIONS.map((s) => (
+              <li key={s.slug}>
+                <Link
+                  href={`/solutions/${s.slug}`}
+                  className="flex h-full flex-col gap-4 rounded-3xl border border-gray-200 p-5 transition-colors hover:border-sky-300 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={`/icons/modules/${s.art}.svg`} alt="" aria-hidden className="h-12 w-12" />
+                  <span className="font-semibold leading-snug text-ink">{s.metaTitle.split(/[:,]/)[0].trim()}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
       {/* ═══════════ Tarifs ═══════════ */}
       <section id="tarifs" className="scroll-mt-16 bg-[#f6f7fb] px-5 py-20 lg:py-28">
         <div className="mx-auto max-w-6xl">
@@ -155,7 +192,7 @@ export default function LandingPage() {
       <section className="bg-wax px-5 py-16">
         <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-6 md:flex-row md:items-center">
           <h2 className="max-w-xl font-display text-3xl font-bold leading-tight text-ink sm:text-4xl">
-            Ouvrez votre caisse WiFacture aujourd'hui.
+            Organisez votre business avec WURE dès aujourd&apos;hui.
           </h2>
           <Link href="/login?tab=register" className="shrink-0 rounded-2xl bg-sky-900 px-7 py-4 font-semibold text-white hover:bg-sky-800">
             Créer mon compte gratuit
@@ -163,52 +200,16 @@ export default function LandingPage() {
         </div>
       </section>
 
-      <footer className="bg-sky-950 px-5 pb-10 pt-14 text-sky-200">
-        <div className="mx-auto grid max-w-6xl gap-10 md:grid-cols-[1.4fr_1fr_1fr]">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <Logo className="h-9 w-9" />
-              <span className="font-display text-xl font-bold text-white">WiFacture</span>
-            </div>
-            <p className="mt-4 max-w-xs text-sm leading-relaxed">Caisse, stock et factures pour les commerçants d'Afrique de l'Ouest.</p>
-          </div>
-          <div>
-            <p className="font-semibold text-white">Produit</p>
-            <ul className="mt-3 space-y-2 text-sm">
-              <li><a href="#fonctions" className="hover:text-white">Fonctions</a></li>
-              <li><a href="#tarifs" className="hover:text-white">Tarifs</a></li>
-              <li><Link href="/login" className="hover:text-white">Se connecter</Link></li>
-            </ul>
-          </div>
-          <div>
-            <p className="font-semibold text-white">Contact</p>
-            <ul className="mt-3 space-y-2 text-sm">
-              <li>
-                <a href={whatsappLink("Bonjour, je voudrais en savoir plus sur WiFacture.")} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 hover:text-white">
-                  <MessageCircle className="h-4 w-4" /> WhatsApp
-                </a>
-              </li>
-              <li className="inline-flex items-center gap-2"><Phone className="h-4 w-4" /> +221 78 135 76 07</li>
-              <li><a href="mailto:contact@wifacture.com" className="inline-flex items-center gap-2 hover:text-white"><Mail className="h-4 w-4" /> contact@wifacture.com</a></li>
-            </ul>
-          </div>
-        </div>
-        <div className="mx-auto mt-12 flex max-w-6xl flex-col gap-2 border-t border-sky-900 pt-6 text-xs text-sky-400 sm:flex-row sm:justify-between">
-          <p>© {new Date().getFullYear()} WiFacture</p>
-          <p>
-            Développé par{" "}
-            <a href="https://bambatechnologies.com" target="_blank" rel="noreferrer" className="underline hover:text-white">
-              bambatechnologies.com
-            </a>
-          </p>
-        </div>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }
 
 const FAQ: [string, string][] = [
-  ["Faut-il un ordinateur ?", "Non. WiFacture fonctionne dans le navigateur de votre téléphone. Un ordinateur ou une tablette sont pratiques pour la caisse, mais pas obligatoires."],
+  ["Qu'est-ce que WURE ?", "WURE est un logiciel de gestion en ligne pour les commerçants et les PME d'Afrique de l'Ouest. Il réunit la facturation, les devis, la caisse, la gestion de stock, les clients et les rapports, en FCFA, avec Wave et Orange Money."],
+  ["WURE est-il gratuit ?", "Oui, le forfait Gratuit couvre 1 boutique, 1 utilisateur, 50 produits et 20 factures par mois, sans limite de durée. Le forfait Pro coûte 5 000 F par mois ou 50 000 F par an ; le forfait Entreprise 150 000 F par an, boutiques et utilisateurs illimités."],
+  ["Dans quels pays fonctionne WURE ?", "Au Sénégal et dans tous les pays du FCFA : Côte d'Ivoire, Mali, Burkina Faso, Bénin, Togo, Niger, Guinée-Bissau. Il suffit d'un téléphone et d'une connexion internet."],
+  ["Faut-il un ordinateur ?", "Non. WURE fonctionne dans le navigateur de votre téléphone. Un ordinateur ou une tablette sont pratiques pour la caisse, mais pas obligatoires."],
   [`Que se passe-t-il après les ${TRIAL_DAYS} jours d'essai ?`, "Votre compte passe automatiquement au forfait Gratuit. Vous gardez toutes vos données, et vous pouvez choisir un forfait payant à tout moment."],
   ["Comment je paie mon abonnement ?", "Par Wave, Orange Money ou virement. Écrivez-nous sur WhatsApp depuis la page Abonnement : votre forfait est activé dès réception du paiement."],
   ["D'autres commerçants peuvent-ils voir mes chiffres ?", "Non. Chaque entreprise a son propre espace fermé, protégé au niveau de la base de données. Seules les personnes que vous invitez y ont accès."],

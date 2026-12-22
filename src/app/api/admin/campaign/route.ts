@@ -51,10 +51,10 @@ export async function POST(request: Request) {
         continue;
       }
       const mail = brandedEmail({
-        title: `Faites grandir « ${o.name} » avec WiFacture Pro`,
+        title: `Faites grandir « ${o.name} » avec WURE Pro`,
         paragraphs: [
           `Bonjour${o.owner_name ? ` ${o.owner_name}` : ""},`,
-          `Merci d'utiliser WiFacture pour « ${o.name} ». Le forfait Gratuit est limité à 1 boutique, 1 utilisateur, 50 produits et 20 factures par mois.`,
+          `Merci d'utiliser WURE pour « ${o.name} ». Le forfait Gratuit est limité à 1 boutique, 1 utilisateur, 50 produits et 20 factures par mois.`,
           `Avec le forfait Pro (${formatFcfa(pro.priceMonthly ?? 0)} par mois ou ${formatFcfa(pro.priceYearly ?? 0)} par an), vous ajoutez vos vendeurs, plus de produits et des factures sans compter.`,
           `Plusieurs boutiques ? Le forfait Entreprise (${formatFcfa(ent.priceYearly ?? 0)} par an) est illimité.`,
           "Le paiement se fait en 1 minute par Wave depuis votre espace.",

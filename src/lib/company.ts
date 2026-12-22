@@ -59,7 +59,7 @@ export function companyChanged() {
   window.dispatchEvent(new Event(EVENT));
 }
 
-/** Couleur des factures : celle choisie, sinon celle du logo, sinon le violet WiFacture. */
+/** Couleur des factures : celle choisie, sinon celle du logo, sinon le violet WURE. */
 export function useInvoiceColor(company: CompanySettings | null) {
   const chosen = isHexColor(company?.brand_color) ? company!.brand_color! : null;
   const logo = company?.logo_url ?? "";

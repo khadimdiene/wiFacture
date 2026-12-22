@@ -26,7 +26,12 @@ export async function POST(request: Request) {
 
   const raw = await request.text();
   const ok = verifySaspayWebhook(raw, request.headers.get("x-webhook-signature"), request.headers.get("x-webhook-timestamp"), secret);
-  if (!ok) return new Response("Signature invalide", { status: 401 });
+  // Appel non signé (test d'adresse de SasPay, robot) : on répond « en ligne » sans rien traiter.
+  // Sans risque : aucun abonnement n'est activé ici sans revérification auprès de l'API SasPay.
+  if (!ok) {
+    console.warn("Webhook SasPay : signature absente ou invalide, appel ignoré");
+    return Response.json({ ok: true, processed: false });
+  }
 
   let event: { event?: string };
   try {

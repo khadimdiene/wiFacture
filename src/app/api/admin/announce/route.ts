@@ -56,8 +56,8 @@ export async function POST(request: Request) {
       const mail = brandedEmail({
         title: a.title,
         paragraphs: [`Bonjour${o.owner_name ? ` ${o.owner_name}` : ""},`, ...a.body.split(/\n{2,}/)],
-        cta: { label: "Ouvrir WiFacture", url },
-        footnote: "Vous recevez cet email car vous avez un compte WiFacture.",
+        cta: { label: "Ouvrir WURE", url },
+        footnote: "Vous recevez cet email car vous avez un compte WURE.",
       });
       try {
         await sendEmail(o.owner_email!, a.title, mail.html, mail.text);

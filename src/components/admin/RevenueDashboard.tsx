@@ -31,7 +31,7 @@ function niceMax(max: number) {
 }
 
 /**
- * Tableau de bord de l'argent encaissé par WiFacture (abonnements payés),
+ * Tableau de bord de l'argent encaissé par WURE (abonnements payés),
  * et du volume de ventes que les commerçants enregistrent dans leurs caisses.
  */
 export function RevenueDashboard({

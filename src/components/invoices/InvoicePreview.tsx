@@ -45,7 +45,7 @@ export function InvoicePreview({ invoice, client }: InvoicePreviewProps) {
   const shown = client ?? fetchedClient;
   const customerName = shown?.name || invoice.customer;
   const title = (invoice.documentType || "Facture").toUpperCase();
-  const companyName = company?.legal_name || org?.name || "WiFacture";
+  const companyName = company?.legal_name || org?.name || "WURE";
 
   return (
     <div className="paper relative flex min-h-[1060px] w-full flex-col bg-white px-12 pb-10 pt-12 text-[15px] text-gray-900 [print-color-adjust:exact] [-webkit-print-color-adjust:exact]">

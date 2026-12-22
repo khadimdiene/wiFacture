@@ -1,5 +1,5 @@
 /**
- * Forfaits WiFacture — affichage (site, page Abonnement).
+ * Forfaits WURE — affichage (site, page Abonnement).
  * Les limites réellement appliquées sont dans la table `plans` de la base
  * (voir supabase_schema.sql) : garder les deux synchronisés.
  */

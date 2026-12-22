@@ -1,9 +1,9 @@
 // Couleur des factures : choisie dans Paramètres, ou reprise automatiquement du logo.
 
-export const DEFAULT_BRAND = "#8200cb";
+export const DEFAULT_BRAND = "#6a00e0";
 
 export const BRAND_PRESETS = [
-  { hex: "#8200cb", label: "Violet" },
+  { hex: "#6a00e0", label: "Violet" },
   { hex: "#1d4ed8", label: "Bleu" },
   { hex: "#0f766e", label: "Vert d'eau" },
   { hex: "#15803d", label: "Vert" },

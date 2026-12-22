@@ -19,7 +19,7 @@ interface Announcement {
 
 const fmt = (d: string) => new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
 
-/** Cloche : nouveautés publiées par WiFacture, réponses du support et (super admin) demandes à traiter. */
+/** Cloche : nouveautés publiées par WURE, réponses du support et (super admin) demandes à traiter. */
 export function NotificationBell() {
   const { isSuperAdmin } = useOrg();
   const supportUnread = useSupportUnread();
@@ -88,7 +88,7 @@ export function NotificationBell() {
                 <Link href="/support" onClick={() => setOpen(false)} className="flex items-center gap-3 rounded-2xl bg-sky-50 p-3">
                   <LifeBuoy className="h-5 w-5 shrink-0 text-sky-700" />
                   <span className="text-sm font-semibold text-sky-900">
-                    {supportUnread > 1 ? `${supportUnread} nouvelles réponses` : "Nouvelle réponse"} de l&apos;équipe WiFacture
+                    {supportUnread > 1 ? `${supportUnread} nouvelles réponses` : "Nouvelle réponse"} de l&apos;équipe WURE
                   </span>
                 </Link>
               )}

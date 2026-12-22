@@ -309,7 +309,7 @@ export default function PosPage() {
       const code = raw.trim();
       setScanning(false);
       if (!code) return;
-      // QR code d'un ticket WiFacture : on retrouve la vente (réimpression, annulation).
+      // QR code d'un ticket WURE : on retrouve la vente (réimpression, annulation).
       if (code.startsWith("WF|")) {
         const ref = code.split("|")[1];
         const { data } = await supabase
@@ -350,7 +350,7 @@ export default function PosPage() {
         )
         .join("");
       return `<div style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:${narrow ? 11 : 12}px;line-height:1.35">
-        <p style="text-align:center;font-size:${narrow ? 14 : 16}px;font-weight:bold;margin:0">${escapeHtml(org?.name ?? "WiFacture")}</p>
+        <p style="text-align:center;font-size:${narrow ? 14 : 16}px;font-weight:bold;margin:0">${escapeHtml(org?.name ?? "WURE")}</p>
         <p style="text-align:center;margin:2px 0">${escapeHtml(currentStore?.name ?? "")}</p>
         <p style="text-align:center;margin:2px 0">${new Date(sale.created_at).toLocaleString("fr-FR")}</p>
         <p style="text-align:center;margin:2px 0">Ticket ${escapeHtml(sale.reference)}</p>
@@ -362,7 +362,7 @@ export default function PosPage() {
         ${sale.status === "annulée" ? "<p style='text-align:center;font-weight:bold'>VENTE ANNULÉE</p>" : ""}
         <div style="text-align:center;margin-top:6px"><img src="${qr}" alt="" style="width:${narrow ? 28 : 34}mm;height:auto"></div>
         <p style="text-align:center;margin:4px 0 0">${escapeHtml(settings.footer || "Merci de votre visite")}</p>
-        <p style="text-align:center;font-size:9px;margin:2px 0 0">WiFacture</p>
+        <p style="text-align:center;font-size:9px;margin:2px 0 0">WURE</p>
       </div>`;
     },
     [org?.name, currentStore?.name, settings.paper, settings.footer],
@@ -381,7 +381,7 @@ export default function PosPage() {
 
   const ticketText = (sale: Sale) =>
     [
-      `${org?.name ?? "WiFacture"} — ${currentStore?.name ?? ""}`,
+      `${org?.name ?? "WURE"} — ${currentStore?.name ?? ""}`,
       `Ticket ${sale.reference} · ${new Date(sale.created_at).toLocaleString("fr-FR")}`,
       "",
       ...(sale.sale_items ?? []).map((i) => `${i.quantity} × ${i.name} : ${fmtF(i.total)}`),
@@ -782,7 +782,7 @@ export default function PosPage() {
           session={closing}
           liveTotals={liveTotals}
           top={topProducts}
-          orgName={org?.name ?? "WiFacture"}
+          orgName={org?.name ?? "WURE"}
           storeName={currentStore.name}
           paper={settings.paper}
           canWrite={canWrite}
@@ -808,7 +808,7 @@ export default function PosPage() {
       {historyOpen && (
         <SessionHistorySheet
           storeId={currentStore.id}
-          orgName={org?.name ?? "WiFacture"}
+          orgName={org?.name ?? "WURE"}
           storeName={currentStore.name}
           paper={settings.paper}
           onCopied={() => toast("Récapitulatif copié")}

@@ -55,7 +55,7 @@ interface PaymentRow {
 type Filter = "all" | "trial" | "paid" | "expiring" | "expired" | "free" | "suspended";
 
 const DAY = 86_400_000;
-const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://wi-facture.vercel.app";
+const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://www.wure.app";
 const METHOD_LABEL: Record<string, string> = { manuel: "Espèces / virement", wave: "Wave", orange_money: "Orange Money", saspay: "SasPay (Mobile Money)", fedapay: "FedaPay" };
 type View = "orgs" | "crm" | "support" | "money" | "payments" | "news";
 const VIEWS: View[] = ["orgs", "crm", "support", "money", "payments", "news"];
@@ -391,10 +391,10 @@ function whatsappReminder(r: Pick<OrgRow, "name" | "owner_name" | "plan" | "plan
   const hello = `Bonjour${r.owner_name ? ` ${r.owner_name}` : ""},`;
   const link = `${SITE}/settings?tab=billing`;
   if (r.plan_expires_at && r.plan !== "gratuit") {
-    const what = r.is_trial ? `votre essai WiFacture` : `votre forfait WiFacture ${planByCode(r.plan).name}`;
+    const what = r.is_trial ? `votre essai WURE` : `votre forfait WURE ${planByCode(r.plan).name}`;
     return `${hello} ${what} pour « ${r.name} » ${expired ? "s'est terminé le" : "se termine le"} ${fmtDate(r.plan_expires_at)}. Vous pouvez vous abonner en 1 minute (Mobile Money ou carte) ici : ${link} — ou répondez à ce message pour payer par Wave, Orange Money ou en espèces.`;
   }
-  return `${hello} c'est l'équipe WiFacture. Comment se passe l'utilisation pour « ${r.name} » ? Vous êtes au forfait Gratuit (1 boutique, 1 utilisateur, 50 produits). Passez au forfait Pro pour 5 000 F/mois ou 50 000 F/an : vendeurs, produits et factures en plus. Plusieurs boutiques ? Le forfait Entreprise est illimité pour 150 000 F/an. Paiement en 1 minute ici : ${link}`;
+  return `${hello} c'est l'équipe WURE. Comment se passe l'utilisation pour « ${r.name} » ? Vous êtes au forfait Gratuit (1 boutique, 1 utilisateur, 50 produits). Passez au forfait Pro pour 5 000 F/mois ou 50 000 F/an : vendeurs, produits et factures en plus. Plusieurs boutiques ? Le forfait Entreprise est illimité pour 150 000 F/an. Paiement en 1 minute ici : ${link}`;
 }
 
 /* ─────────────── Abonnement d'une entreprise ─────────────── */

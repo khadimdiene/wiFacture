@@ -67,12 +67,12 @@ export function TicketThread({
     setBody("");
     onSent?.(m);
     notifySupport(ticket.id, viewer === "admin" ? "update" : "reply");
-    toast(viewer === "admin" ? `Réponse envoyée au client (demande #${ticket.number})` : "Message envoyé à l'équipe WiFacture");
+    toast(viewer === "admin" ? `Réponse envoyée au client (demande #${ticket.number})` : "Message envoyé à l'équipe WURE");
   };
 
   const mine = (fromAdmin: boolean) => (viewer === "admin" ? fromAdmin : !fromAdmin);
   const who = (fromAdmin: boolean) =>
-    fromAdmin ? (viewer === "admin" ? "Vous (équipe)" : "Équipe WiFacture") : viewer === "admin" ? authorName || "Client" : "Vous";
+    fromAdmin ? (viewer === "admin" ? "Vous (équipe)" : "Équipe WURE") : viewer === "admin" ? authorName || "Client" : "Vous";
 
   const bubble = (key: string, fromAdmin: boolean, text: string, at: string, files?: string[] | null) => (
     <li key={key} className={`flex ${mine(fromAdmin) ? "justify-end" : "justify-start"}`}>

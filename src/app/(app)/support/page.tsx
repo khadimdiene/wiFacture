@@ -111,7 +111,7 @@ export default function SupportPage() {
           <p className="font-display text-lg font-bold text-ink">Le support en ligne arrive très bientôt</p>
           <p className="mx-auto mt-1 max-w-sm text-sm text-gray-500">En attendant, écrivez-nous sur WhatsApp : nous répondons vite.</p>
           <a
-            href={whatsappLink("Bonjour, j'ai besoin d'aide sur WiFacture.")}
+            href={whatsappLink("Bonjour, j'ai besoin d'aide sur WURE.")}
             target="_blank"
             rel="noreferrer"
             className="mt-6 inline-flex h-12 items-center gap-2 rounded-xl bg-wax px-6 text-sm font-semibold text-ink hover:bg-wax-dark"
@@ -188,7 +188,7 @@ export default function SupportPage() {
       )}
 
       <a
-        href={whatsappLink("Bonjour, j'ai besoin d'aide sur WiFacture.")}
+        href={whatsappLink("Bonjour, j'ai besoin d'aide sur WURE.")}
         target="_blank"
         rel="noreferrer"
         className="flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-medium text-gray-500 hover:text-sky-700"
@@ -225,7 +225,7 @@ function NewTicketModal({ isOpen, onClose, onCreated }: { isOpen: boolean; onClo
     setSending(true);
     setError("");
     const device = typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 160) : null;
-    // Les captures vont dans un dossier privé à votre nom : seuls vous et l'équipe WiFacture les voient.
+    // Les captures vont dans un dossier privé à votre nom : seuls vous et l'équipe WURE les voient.
     const paths: string[] = [];
     for (const s of shots) {
       const path = `${userId}/${crypto.randomUUID()}.jpg`;

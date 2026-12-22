@@ -78,7 +78,7 @@ export default function TeamPage() {
   const inviteMessage = (inv: Invite) => {
     const store = storeName(inv.store_id);
     return (
-      `Bonjour, ${org?.name ?? "notre entreprise"} vous invite sur WiFacture comme ${ROLE_LABELS[inv.role]?.toLowerCase() ?? inv.role}` +
+      `Bonjour, ${org?.name ?? "notre entreprise"} vous invite sur WURE comme ${ROLE_LABELS[inv.role]?.toLowerCase() ?? inv.role}` +
       `${store ? ` (boutique ${store})` : ""}. Créez votre compte avec ce lien : ${inviteLink(inv)}`
     );
   };
@@ -336,7 +336,7 @@ export default function TeamPage() {
       <ConfirmModal
         isOpen={!!removeTarget}
         title="Retirer ce membre ?"
-        message={`${removeTarget?.email} n'aura plus accès à votre entreprise. Son compte WiFacture reste actif.`}
+        message={`${removeTarget?.email} n'aura plus accès à votre entreprise. Son compte WURE reste actif.`}
         confirmLabel="Retirer"
         onConfirm={remove}
         onCancel={() => setRemoveTarget(null)}

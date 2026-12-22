@@ -19,7 +19,7 @@ function apply(theme: Theme) {
   const html = document.documentElement;
   html.classList.toggle("dark", theme === "dark");
   html.style.colorScheme = theme;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#120d1a" : "#8200cb");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#0f0818" : "#6a00e0");
 }
 
 export function setTheme(theme: Theme) {

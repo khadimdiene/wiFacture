@@ -9,7 +9,7 @@ import { supabase } from "@/lib/supabase";
 import { ROLE_LABELS, TRIAL_DAYS, whatsappLink } from "@/lib/plans";
 import { Turnstile, TURNSTILE_SITE_KEY } from "@/components/auth/Turnstile";
 import { isDisposableEmail, isValidPhone } from "@/lib/auth-guards";
-import { Logo } from "@/components/ui/Logo";
+import { Wordmark } from "@/components/ui/Logo";
 
 type Mode = "login" | "register" | "forgot" | "magic";
 
@@ -248,9 +248,8 @@ function AuthContent() {
         </Link>
 
         <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-8">
-          <div className="mb-8 flex items-center gap-3">
-            <Logo className="h-11 w-11" />
-            <span className="font-display text-2xl font-bold text-ink">WiFacture</span>
+          <div className="mb-8">
+            <Wordmark className="h-11 text-ink" />
           </div>
 
           {inviteState === "ok" && invite && !sent && (
@@ -439,7 +438,7 @@ function AuthContent() {
                   <>Pas encore de compte ? <button onClick={() => switchMode("register")} className="font-semibold text-sky-700">Créer un compte</button></>
                 ) : (
                   <>
-                    {invite ? "Vous avez déjà un compte WiFacture ?" : "Déjà inscrit ?"}{" "}
+                    {invite ? "Vous avez déjà un compte WURE ?" : "Déjà inscrit ?"}{" "}
                     <button onClick={() => switchMode("login")} className="font-semibold text-sky-700">
                       {invite ? "Connectez-vous pour rejoindre" : "Se connecter"}
                     </button>
@@ -450,7 +449,7 @@ function AuthContent() {
           )}
 
           <a
-            href={whatsappLink("Bonjour, j'ai besoin d'aide pour me connecter à WiFacture.")}
+            href={whatsappLink("Bonjour, j'ai besoin d'aide pour me connecter à WURE.")}
             target="_blank"
             rel="noreferrer"
             className="mt-8 flex items-center justify-center gap-2 text-sm font-medium text-gray-500 hover:text-ink"

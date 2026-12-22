@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { Download, Share, PlusSquare, X } from "lucide-react";
 
 /**
- * Installation de WiFacture comme application.
+ * Installation de WURE comme application.
  *  - Android / Chrome / Edge : le navigateur propose l'installation ; on la déclenche avec notre bouton.
  *  - iPhone / iPad : Apple ne permet pas de bouton d'installation ; on montre les 2 gestes à faire.
  */
@@ -91,7 +91,7 @@ function wasDismissed() {
   }
 }
 
-/** Bandeau discret dans l'application : « Installer WiFacture sur ce téléphone ». */
+/** Bandeau discret dans l'application : « Installer WURE sur ce téléphone ». */
 export function InstallAppBanner() {
   const { canPrompt, ios, installed, install } = useInstall();
   const [hidden, setHidden] = useState(true);
@@ -118,7 +118,7 @@ export function InstallAppBanner() {
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/icons/icon-192.png" alt="" className="h-9 w-9 shrink-0 rounded-xl border border-gray-100" />
         <p className="min-w-0 flex-1 text-sm leading-snug text-ink">
-          <b>Installez WiFacture</b>
+          <b>Installez WURE</b>
           <span className="block text-xs text-gray-500">Une icône sur votre écran, ouverture en 1 seconde.</span>
         </p>
         <button

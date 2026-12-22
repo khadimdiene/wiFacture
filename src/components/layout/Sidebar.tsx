@@ -4,13 +4,14 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Lock, LogOut, ShieldAlert, Headset, ChevronDown } from "lucide-react";
+import { ModuleIcon } from "./ModuleIcon";
 import { supabase } from "@/lib/supabase";
 import { useOrg } from "@/lib/org-context";
 import { whatsappLink } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 import { NAV_SECTIONS, isActive, type NavItem } from "./nav";
 import { PlanBadge } from "./PlanBadge";
-import { Logo } from "@/components/ui/Logo";
+import { Wordmark } from "@/components/ui/Logo";
 import { useSupportUnread, useAdminPending } from "@/lib/support";
 
 export function Sidebar() {
@@ -22,12 +23,9 @@ export function Sidebar() {
 
   return (
     <div className="flex h-full w-full flex-col border-r border-gray-200 bg-white">
-      <div className="flex h-16 shrink-0 items-center gap-3 px-5">
-        <Logo className="h-9 w-9" />
-        <div className="min-w-0">
-          <p className="font-display text-lg font-extrabold leading-tight text-ink">WiFacture</p>
-          <p className="truncate text-xs text-gray-500">{org?.name}</p>
-        </div>
+      <div className="flex h-16 shrink-0 flex-col justify-center px-5">
+        <Wordmark className="h-7 text-ink" />
+        <p className="mt-0.5 truncate pl-1 text-xs text-gray-500">{org?.name}</p>
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 pb-4 hide-scrollbar" aria-label="Navigation principale">
@@ -74,10 +72,10 @@ export function Sidebar() {
               href={pending > 0 ? "/admin?vue=support" : "/admin"}
               className={cn(
                 "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                isActive(pathname, "/admin") ? "bg-sky-600 text-white" : "text-gray-700 hover:bg-gray-50",
+                isActive(pathname, "/admin") ? "bg-sky-50 font-semibold text-sky-800 ring-1 ring-sky-200" : "text-gray-700 hover:bg-gray-50",
               )}
             >
-              <ShieldAlert className="h-[18px] w-[18px]" />
+              <ModuleIcon art="administration" icon={ShieldAlert} className="h-5 w-5" />
               <span className="flex-1">Administration</span>
               {pending > 0 && (
                 <span className="rounded-full bg-wax px-1.5 text-[11px] font-bold text-ink" aria-label={`${pending} demande(s) de support à traiter`}>
@@ -93,7 +91,7 @@ export function Sidebar() {
         <div className="mb-2 flex items-center justify-between px-2">
           <PlanBadge />
           <a
-            href={whatsappLink("Bonjour, j'ai besoin d'aide sur WiFacture.")}
+            href={whatsappLink("Bonjour, j'ai besoin d'aide sur WURE.")}
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-500 hover:text-sky-700"
@@ -131,10 +129,10 @@ function NavLink({ item, active, locked, badge = 0 }: { item: NavItem; active: b
         aria-current={active ? "page" : undefined}
         className={cn(
           "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300",
-          active ? "bg-sky-50 font-semibold text-sky-800" : "font-medium text-gray-700 hover:bg-gray-50 hover:text-ink",
+          active ? "bg-sky-50 font-semibold text-sky-800 ring-1 ring-sky-200" : "font-medium text-gray-700 hover:bg-gray-50 hover:text-ink",
         )}
       >
-        <item.icon className={cn("h-[18px] w-[18px] shrink-0", active ? "text-sky-600" : "text-gray-400")} />
+        <ModuleIcon art={item.art} icon={item.icon} className="h-5 w-5" lineClassName={active ? "text-sky-700" : "text-sky-600"} />
         <span className="flex-1 truncate">{item.name}</span>
         {badge > 0 && (
           <span className="rounded-full bg-wax px-1.5 text-[11px] font-bold text-ink" aria-label={`${badge} nouvelle(s) réponse(s)`}>

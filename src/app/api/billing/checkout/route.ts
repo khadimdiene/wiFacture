@@ -34,9 +34,9 @@ export async function POST(request: Request) {
         const fullName = String(user.user_metadata?.full_name ?? user.user_metadata?.name ?? "").trim();
         const session = await createSaspayCheckout({
           amount: payment.amount,
-          description: `Abonnement WiFacture ${PLAN_LABEL[plan] ?? plan} (${cycle})`,
+          description: `Abonnement WURE ${PLAN_LABEL[plan] ?? plan} (${cycle})`,
           returnUrl: back,
-          customer: { name: fullName || "Client WiFacture", email: user.email ?? "" },
+          customer: { name: fullName || "Client WURE", email: user.email ?? "" },
           metadata: { payment_id: payment.id, organization_id: String(payment.organization_id) },
         });
         ref = session.id;

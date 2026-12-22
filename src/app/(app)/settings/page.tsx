@@ -681,7 +681,7 @@ function BillingTab() {
         ) : (
           <>Le paiement en ligne arrive bientôt. En attendant, envoyez votre demande sur WhatsApp : votre forfait est activé dès réception du paiement. </>
         )}
-        <a href={whatsappLink(`Bonjour, je souhaite payer mon abonnement WiFacture pour « ${org.name} » par Wave, Orange Money ou en espèces.`)} target="_blank" rel="noreferrer" className="font-semibold text-sky-700 underline">
+        <a href={whatsappLink(`Bonjour, je souhaite payer mon abonnement WURE pour « ${org.name} » par Wave, Orange Money ou en espèces.`)} target="_blank" rel="noreferrer" className="font-semibold text-sky-700 underline">
           Payer par {online?.wave || online?.saspay ? "" : "Wave, Orange Money ou "}{online?.wave || online?.saspay ? "virement ou en espèces" : "en espèces"}
         </a>
       </div>

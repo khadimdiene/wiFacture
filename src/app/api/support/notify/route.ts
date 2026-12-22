@@ -86,7 +86,7 @@ export async function POST(request: Request) {
         t.admin_reply ?? (resolved ? "Le problème est corrigé. Merci de nous l'avoir signalé !" : "Nous travaillons sur votre demande."),
       ],
       cta: { label: "Voir ma demande", url: `${SITE_URL}/support` },
-      footnote: "Vous pouvez répondre directement depuis la page Support de WiFacture.",
+      footnote: "Vous pouvez répondre directement depuis la page Support de WURE.",
     });
     await sendEmail(t.email, resolved ? `Demande #${t.number} résolue` : `Réponse à votre demande #${t.number}`, mail.html, mail.text);
     return Response.json({ sent: true });

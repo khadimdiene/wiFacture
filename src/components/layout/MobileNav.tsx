@@ -13,12 +13,13 @@ import { NAV_SECTIONS, isActive } from "./nav";
 import { OrgSwitcher } from "./Topbar";
 import { PlanBadge } from "./PlanBadge";
 import { useSupportUnread, useAdminPending } from "@/lib/support";
+import { ModuleIcon, type ModuleArt } from "./ModuleIcon";
 
 const TABS = [
-  { name: "Accueil", href: "/dashboard", icon: LayoutDashboard, module: "dashboard" as const },
-  { name: "Stock", href: "/inventory", icon: Box, module: "inventory" as const },
-  { name: "Caisse", href: "/pos", icon: MonitorSmartphone, module: "pos" as const, primary: true },
-  { name: "Factures", href: "/invoices", icon: FileText, module: "invoices" as const },
+  { name: "Accueil", href: "/dashboard", icon: LayoutDashboard, art: "accueil" as ModuleArt, module: "dashboard" as const },
+  { name: "Stock", href: "/inventory", icon: Box, art: "stock" as ModuleArt, module: "inventory" as const },
+  { name: "Caisse", href: "/pos", icon: MonitorSmartphone, art: "caisse" as ModuleArt, module: "pos" as const, primary: true },
+  { name: "Factures", href: "/invoices", icon: FileText, art: "factures" as ModuleArt, module: "invoices" as const },
 ];
 
 /** Barre d'onglets en bas de l'écran + menu « Tout » en grille (téléphone uniquement). */
@@ -71,11 +72,13 @@ export function MobileNav() {
                   href={tab.href}
                   className={cn(
                     "flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium",
-                    active ? "text-sky-700" : "text-gray-500",
+                    active ? "font-semibold text-sky-700" : "text-gray-500",
                   )}
                   aria-current={active ? "page" : undefined}
                 >
-                  <tab.icon className={cn("h-5 w-5", active && "stroke-[2.4]")} />
+                  <span className={cn("flex h-7 w-9 items-center justify-center rounded-full", active && "bg-sky-100")}>
+                    <ModuleIcon art={tab.art} icon={tab.icon} className="h-[22px] w-[22px]" />
+                  </span>
                   {tab.name}
                 </Link>
               </li>
@@ -87,8 +90,8 @@ export function MobileNav() {
               className={cn("flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium", open ? "text-sky-700" : "text-gray-500")}
               aria-expanded={open}
             >
-              <span className="relative">
-                <LayoutGrid className="h-5 w-5" />
+              <span className={cn("relative flex h-7 w-9 items-center justify-center rounded-full", open && "bg-sky-100")}>
+                <ModuleIcon art="plus-d-outils" icon={LayoutGrid} className="h-[22px] w-[22px]" />
                 {(unread > 0 || pending > 0) && (
                   <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-wax ring-2 ring-white" aria-label={pending > 0 ? "Demandes de support à traiter" : "Nouvelle réponse du support"} />
                 )}
@@ -133,12 +136,12 @@ export function MobileNav() {
                           key={item.href}
                           href={item.href}
                           className={cn(
-                            "relative flex min-h-[5.5rem] flex-col items-center justify-center gap-2 rounded-2xl border p-2 text-center text-xs font-medium leading-tight active:scale-95 transition-transform",
-                            active ? "border-sky-500 bg-sky-50 text-sky-800" : "border-gray-100 bg-gray-50 text-ink",
+                            "relative flex min-h-[5.75rem] flex-col items-center justify-center gap-2 rounded-2xl border p-2 text-center text-xs font-medium leading-tight active:scale-95 transition-transform",
+                            active ? "border-sky-500 bg-sky-50 text-sky-800" : "border-gray-200 bg-white text-ink",
                           )}
                         >
-                          <span className={cn("flex h-10 w-10 items-center justify-center rounded-xl", item.tint)}>
-                            <item.icon className="h-5 w-5" />
+                          <span className="flex h-10 w-10 items-center justify-center">
+                            <ModuleIcon art={item.art} icon={item.icon} className={item.art ? "h-10 w-10" : "h-7 w-7"} />
                           </span>
                           {item.name}
                           {locked && <Lock className="absolute right-2 top-2 h-3.5 w-3.5 text-gray-400" aria-label="Non inclus dans votre forfait" />}
@@ -157,12 +160,12 @@ export function MobileNav() {
               <ThemeSwitchRow className="col-span-2" />
               {isSuperAdmin && (
                 <Link href={pending > 0 ? "/admin?vue=support" : "/admin"} className="col-span-2 flex items-center justify-center gap-2 rounded-xl bg-sky-900 py-3 text-sm font-semibold text-white">
-                  <ShieldAlert className="h-4 w-4" /> Administration de la plateforme
+                  <ModuleIcon art="administration" icon={ShieldAlert} className="h-5 w-5" /> Administration de la plateforme
                   {pending > 0 && <span className="rounded-full bg-wax px-2 text-xs font-bold text-ink">{pending} à traiter</span>}
                 </Link>
               )}
               <a
-                href={whatsappLink("Bonjour, j'ai besoin d'aide sur WiFacture.")}
+                href={whatsappLink("Bonjour, j'ai besoin d'aide sur WURE.")}
                 target="_blank"
                 rel="noreferrer"
                 className="flex items-center justify-center gap-2 rounded-xl border border-gray-200 py-3 text-sm font-medium text-ink"

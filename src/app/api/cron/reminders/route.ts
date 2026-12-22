@@ -70,7 +70,7 @@ function reminderContent(r: Due) {
 
   if (r.kind === "expire") {
     return {
-      subject: r.is_trial ? "Votre essai WiFacture est terminé" : `Votre forfait ${r.plan_name} a expiré`,
+      subject: r.is_trial ? "Votre essai WURE est terminé" : `Votre forfait ${r.plan_name} a expiré`,
       mail: brandedEmail({
         title: r.is_trial ? "Votre essai est terminé" : "Votre abonnement a expiré",
         paragraphs: [

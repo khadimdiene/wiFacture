@@ -86,7 +86,7 @@ export function sessionRecapText({ session, orgName, storeName, top = [] }: { se
     top.length ? "\nMeilleures ventes :" : null,
     ...top.map((v) => `• ${v.qty} × ${v.name} : ${fmtF(v.amount)}`),
     "",
-    "Envoyé depuis WiFacture",
+    "Envoyé depuis WURE",
   ]
     .filter((l) => l !== null)
     .join("\n");

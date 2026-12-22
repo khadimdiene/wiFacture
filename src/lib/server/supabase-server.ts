@@ -4,7 +4,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 
-export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://wi-facture.vercel.app").replace(/\/$/, "");
+export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://www.wure.app").replace(/\/$/, "");
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) {

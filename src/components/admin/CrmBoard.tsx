@@ -136,7 +136,7 @@ export function CrmBoard({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `wifacture-relances-${segment}.csv`;
+    a.download = `wure-relances-${segment}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };

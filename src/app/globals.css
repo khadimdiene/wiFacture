@@ -1,45 +1,51 @@
 @import "tailwindcss";
 
 /*
- * Identité WiFacture — reprise des couleurs du logo
- * - Violet (#8200cb) : couleur de marque, navigation, liens, montants
- * - Ambre  (#f5a524) : actions principales (Encaisser, Payer, Créer)
+ * Identité WURE — reprise de la planche de marque
+ * - Violet (#6A00E0) : couleur de marque, navigation, liens, montants
+ * - Orange (#FF8A00) : actions principales (Encaisser, Payer, Créer)
+ * - Turquoise (#00B3A6) et rose (#F0459A) : uniquement dans les icônes des modules
  * La palette « sky » de Tailwind est redéfinie sur le violet de la marque :
  * toute l'application (qui utilise sky-*) adopte ainsi l'identité.
  */
+/* Police de titre des boutiques : résolue sur l'élément (chaque modèle a la sienne). */
+@theme inline {
+  --font-shop: var(--shop-display), var(--font-body), ui-sans-serif, system-ui, sans-serif;
+}
+
 @theme {
   --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
-  --font-display: var(--font-body), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-brand), var(--font-body), ui-sans-serif, system-ui, sans-serif;
   --font-receipt: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
-  --color-sky-50: #faf5ff;
-  --color-sky-100: #f3e7fe;
-  --color-sky-200: #e6cefd;
-  --color-sky-300: #d2a6fa;
-  --color-sky-400: #b46ef3;
-  --color-sky-500: #9a35e6;
-  --color-sky-600: #8200cb;
-  --color-sky-700: #6d00ab;
-  --color-sky-800: #59078a;
-  --color-sky-900: #470a6e;
-  --color-sky-950: #2b0245;
+  --color-sky-50: #f6f0ff;
+  --color-sky-100: #ecdfff;
+  --color-sky-200: #d9bfff;
+  --color-sky-300: #bc8fff;
+  --color-sky-400: #9b55f7;
+  --color-sky-500: #7f1fef;
+  --color-sky-600: #6a00e0;
+  --color-sky-700: #5a00c9;
+  --color-sky-800: #4800a3;
+  --color-sky-900: #36007c;
+  --color-sky-950: #1f004a;
 
-  --color-ink: #1f1530;
-  --color-wax: #f5a524;
-  --color-wax-dark: #e08e0b;
-  --color-wax-light: #fef4de;
+  --color-ink: #1a0b2e;
+  --color-wax: #ff8a00;
+  --color-wax-dark: #e86f00;
+  --color-wax-light: #fff0dc;
   /* « cash » = montants encaissés, dans le violet de la marque */
-  --color-cash: #6d00ab;
+  --color-cash: #5a00c9;
 }
 
 /* Dégradé du logo (violet → rose → ambre), utilisé avec parcimonie */
 .bg-brand-gradient {
-  background-image: linear-gradient(100deg, #8200cb 0%, #cb5d9b 55%, #f5a524 100%);
+  background-image: linear-gradient(100deg, #5a00c9 0%, #e0457b 55%, #ff8a00 100%);
 }
 
 :root {
-  --background: #f7f5fb;
-  --foreground: #1f1530;
+  --background: #f7f3fb;
+  --foreground: #1a0b2e;
 }
 
 html {
@@ -58,7 +64,7 @@ body {
  */
 html.dark {
   color-scheme: dark;
-  --background: #110c18;
+  --background: #0f0818;
   --foreground: #f2eef7;
   --surface: #1b1524;
   --color-gray-50: #211a2c;
@@ -72,7 +78,7 @@ html.dark {
   --color-gray-800: #e4dfed;
   --color-gray-900: #f2eef7;
   --color-gray-950: #faf8fc;
-  --color-sky-50: #2a1a3d;
+  --color-sky-50: #261341;
   --color-red-50: #3a1a1f;
   --color-amber-50: #33270f;
   --color-green-50: #13291c;
@@ -81,7 +87,7 @@ html.dark {
   --color-rose-50: #3a1a24;
   --color-blue-50: #172338;
   --color-orange-50: #36210f;
-  --color-wax-light: #3a2a0c;
+  --color-wax-light: #3d2508;
 }
 /* Les documents gardent leurs couleurs d'origine. */
 html.dark .paper {
@@ -97,7 +103,7 @@ html.dark .paper {
   --color-gray-800: oklch(27.8% 0.033 256.848);
   --color-gray-900: oklch(21% 0.034 264.665);
   --color-gray-950: oklch(13% 0.028 261.692);
-  --color-sky-50: #faf5ff;
+  --color-sky-50: #f6f0ff;
   --color-red-50: oklch(97.1% 0.013 17.38);
   --color-amber-50: oklch(98.7% 0.022 95.277);
   --color-green-50: oklch(98.2% 0.018 155.826);
@@ -106,7 +112,7 @@ html.dark .paper {
   --color-rose-50: oklch(96.9% 0.015 12.422);
   --color-blue-50: oklch(97% 0.014 254.604);
   --color-orange-50: oklch(98% 0.016 73.684);
-  --color-wax-light: #fef4de;
+  --color-wax-light: #fff0dc;
 }
 html.dark :is(.bg-white, .hover\:bg-white:hover):not(.paper, .paper *) { background-color: var(--surface); }
 html.dark .bg-white\/95:not(.paper, .paper *) { background-color: color-mix(in oklab, var(--surface) 95%, transparent); }
@@ -114,7 +120,7 @@ html.dark :is(.ring-white):not(.paper, .paper *) { --tw-ring-color: var(--surfac
 html.dark :is(.text-ink):not(.paper, .paper *) { color: var(--foreground); }
 html.dark :is(.border-ink):not(.paper, .paper *) { border-color: var(--foreground); }
 html.dark :is(.bg-gray-900\/50):not(.paper, .paper *) { background-color: rgb(0 0 0 / 0.6); }
-html.dark :is(.bg-sky-100):not(.paper, .paper *) { background-color: #351f4f; }
+html.dark :is(.bg-sky-100):not(.paper, .paper *) { background-color: #321a5c; }
 html.dark :is(.bg-red-100):not(.paper, .paper *) { background-color: #4a1f25; }
 html.dark :is(.bg-amber-100):not(.paper, .paper *) { background-color: #45320f; }
 html.dark :is(.bg-green-100):not(.paper, .paper *) { background-color: #183a26; }
@@ -124,7 +130,7 @@ html.dark :is(.border-sky-100, .border-sky-200, .border-sky-300):not(.paper, .pa
 html.dark :is(.border-red-100, .border-red-200, .border-red-300):not(.paper, .paper *) { border-color: #5c2a30; }
 html.dark :is(.border-amber-100, .border-amber-200, .border-amber-300):not(.paper, .paper *) { border-color: #5c4416; }
 html.dark :is(.border-green-100, .border-green-200, .border-emerald-200):not(.paper, .paper *) { border-color: #1f5135; }
-html.dark :is(.text-sky-600, .text-sky-700, .text-sky-800, .text-sky-900, .text-cash):not(.paper, .paper *) { color: #c99af7; }
+html.dark :is(.text-sky-600, .text-sky-700, .text-sky-800, .text-sky-900, .text-cash):not(.paper, .paper *) { color: #c4a0ff; }
 html.dark :is(.text-red-500, .text-red-600, .text-red-700, .text-red-800, .text-red-900):not(.paper, .paper *) { color: #f8a5ad; }
 html.dark :is(.text-amber-600, .text-amber-700, .text-amber-800, .text-amber-900):not(.paper, .paper *) { color: #f6c560; }
 html.dark :is(.text-green-600, .text-green-700, .text-green-800, .text-emerald-600, .text-emerald-700, .text-emerald-800):not(.paper, .paper *) { color: #7ee0a6; }

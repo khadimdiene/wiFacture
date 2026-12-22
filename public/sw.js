@@ -1,8 +1,8 @@
-// Service worker WiFacture : rend l'application installable et affiche une page
+// Service worker WURE : rend l'application installable et affiche une page
 // « Pas de connexion » au lieu de l'erreur du navigateur.
 // Volontairement minimal : aucune donnée de compte n'est mise en cache
 // (les chiffres affichés viennent toujours du serveur, à jour).
-const CACHE = "wifacture-v1";
+const CACHE = "wure-v1";
 const OFFLINE_URL = "/offline.html";
 
 self.addEventListener("install", (event) => {

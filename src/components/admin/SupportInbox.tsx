@@ -90,7 +90,7 @@ function TicketRow({ t, expanded, onToggle, onChange }: { t: AdminTicket; expand
   const [saving, setSaving] = useState<TicketStatus | null>(null);
   const Icon = ICON[t.category];
   const name = t.full_name || t.email;
-  const waText = `Bonjour${t.full_name ? ` ${t.full_name}` : ""}, c'est l'équipe WiFacture à propos de votre demande #${t.number} (« ${t.subject} »).`;
+  const waText = `Bonjour${t.full_name ? ` ${t.full_name}` : ""}, c'est l'équipe WURE à propos de votre demande #${t.number} (« ${t.subject} »).`;
   const waUrl = t.phone && t.phone.replace(/\D/g, "").length >= 9 ? whatsappShareUrl(waText, t.phone) : null;
 
   const setStatus = async (status: TicketStatus) => {
