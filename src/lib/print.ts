@@ -8,8 +8,15 @@ export type PaperWidth = "58" | "80" | "a4";
 const STYLE_ID = "wf-print-style";
 const ROOT_ID = "wf-print-root";
 
-export function printHtml(html: string, paper: PaperWidth = "80") {
+let savedTitle: string | null = null;
+
+/** `title` : nom proposé par « Enregistrer en PDF » (le navigateur prend le titre de la page). */
+export function printHtml(html: string, paper: PaperWidth = "80", title?: string) {
   cleanup();
+  if (title) {
+    savedTitle = document.title;
+    document.title = title;
+  }
   const root = document.createElement("div");
   root.id = ROOT_ID;
   root.innerHTML = html;
@@ -44,6 +51,10 @@ export function printHtml(html: string, paper: PaperWidth = "80") {
 }
 
 function cleanup() {
+  if (savedTitle !== null) {
+    document.title = savedTitle;
+    savedTitle = null;
+  }
   document.getElementById(ROOT_ID)?.remove();
   document.getElementById(STYLE_ID)?.remove();
 }

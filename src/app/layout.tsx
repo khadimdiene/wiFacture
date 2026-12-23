@@ -3,6 +3,7 @@ import { Figtree, Montserrat } from "next/font/google";
 import "./globals.css";
 import { PwaRegister } from "@/components/pwa/InstallApp";
 import { Analytics } from "@/components/analytics/Analytics";
+import { PullToRefresh } from "@/components/layout/PullToRefresh";
 import { THEME_BOOT_SCRIPT } from "@/lib/theme-boot";
 import { LEGAL_ENTITY, PLATFORM_NAME, SITE_URL } from "@/lib/site";
 import { KEYWORDS, SUMMARY } from "@/lib/seo";
@@ -82,6 +83,7 @@ export default function RootLayout({
         {children}
         <PwaRegister />
         <Analytics />
+        <PullToRefresh />
       </body>
     </html>
   );

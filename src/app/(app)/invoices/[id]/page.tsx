@@ -12,6 +12,8 @@ import { formatCurrency } from "@/lib/utils";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import type { Client, Invoice } from "@/lib/types";
 import { printHtml } from "@/lib/print";
+import { documentFileName, elementToPdf } from "@/lib/pdf";
+import { useCompanySettings } from "@/lib/company";
 import { nativeShare, whatsappShareUrl, emailShareUrl, downloadBlob, canNativeShare } from "@/lib/share";
 
 type InvoiceView = Invoice & { documentType: string };
@@ -23,6 +25,7 @@ export default function InvoiceDetailPage() {
   const toast = useToast();
   const router = useRouter();
   const { org, canWrite } = useOrg();
+  const { company } = useCompanySettings(org?.id);
 
   const [invoice, setInvoice] = useState<InvoiceView | null>(null);
   const [client, setClient] = useState<Client | null>(null);
@@ -83,8 +86,10 @@ export default function InvoiceDetailPage() {
   }
 
   const docLabel = invoice.documentType.toLowerCase();
-  const fileName = `${docLabel}-${invoice.reference}.pdf`.replace(/[^\w.-]+/g, "-");
-  const companyName = org?.name ?? "";
+  const companyName = company?.legal_name || org?.name || "";
+  // « Bamba Technologie - Facture INV-556647 » : nom du PDF et du fichier imprimé.
+  const docTitle = documentFileName(companyName, invoice.documentType, invoice.reference);
+  const fileName = `${docTitle}.pdf`;
   const message = [
     `Bonjour${client?.name ? ` ${client.name}` : ""},`,
     "",
@@ -103,16 +108,7 @@ export default function InvoiceDetailPage() {
   const makePdf = async (): Promise<Blob | null> => {
     const el = previewEl();
     if (!el) return null;
-    const html2pdf = (await import("html2pdf.js")).default;
-    const opt = {
-      margin: 0,
-      filename: fileName,
-      image: { type: "jpeg", quality: 0.95 },
-      html2canvas: { scale: 2, useCORS: true },
-      jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
-    };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return (await (html2pdf() as any).set(opt).from(el).outputPdf("blob")) as Blob;
+    return elementToPdf(el);
   };
 
   const downloadPdf = async () => {
@@ -123,10 +119,12 @@ export default function InvoiceDetailPage() {
         downloadBlob(blob, fileName);
         toast("PDF téléchargé");
       }
-    } catch {
-      toast("Le PDF n'a pas pu être créé. Réessayez.", "error");
+    } catch (err) {
+      console.error("PDF", err);
+      toast("Le PDF n'a pas pu être créé. Utilisez « Imprimer » puis « Enregistrer en PDF ».", "error");
+    } finally {
+      setBusy("");
     }
-    setBusy("");
   };
 
   /** Partage du PDF lui-même (WhatsApp, Telegram, email…) depuis la feuille de partage du téléphone. */
@@ -139,16 +137,18 @@ export default function InvoiceDetailPage() {
         const shared = await nativeShare({ files: [file], title: `${invoice.documentType} ${invoice.reference}`, text: message });
         if (!shared) setShareOpen(true);
       }
-    } catch {
+    } catch (err) {
+      console.error("PDF", err);
       setShareOpen(true);
+    } finally {
+      setBusy("");
     }
-    setBusy("");
   };
 
   const printInvoice = () => {
     const el = previewEl();
     if (!el) return;
-    printHtml(el.outerHTML, "a4");
+    printHtml(el.outerHTML, "a4", docTitle);
   };
 
   const handleDelete = async () => {

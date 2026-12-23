@@ -13,6 +13,7 @@ import { ProductNameField, type CatalogProduct } from "@/components/invoices/Pro
 import { ClientField, createClient, findClientByName, type ClientOption } from "@/components/clients/ClientField";
 import { companyVatRate, formatRate, useCompanySettings } from "@/lib/company";
 import { printHtml } from "@/lib/print";
+import { documentFileName } from "@/lib/pdf";
 import { formatCurrency } from "@/lib/utils";
 import { format } from "date-fns";
 import { useRouter } from "next/navigation";
@@ -240,7 +241,7 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
   // Imprime uniquement la feuille A4 (et non toute la page de l'application).
   const printPreview = () => {
     const el = document.getElementById("invoice-preview-container")?.firstElementChild as HTMLElement | null;
-    if (el) printHtml(el.outerHTML, "a4");
+    if (el) printHtml(el.outerHTML, "a4", documentFileName(company?.legal_name || org?.name || "", documentType, reference));
   };
 
   const needsBranding = companyReady && !company?.logo_url && !company?.brand_color;
