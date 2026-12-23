@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { BRAND_PRESETS, DEFAULT_BRAND, extractLogoColor, isHexColor, readableOnWhite, tint } from "@/lib/brand-color";
-import { companyChanged } from "@/lib/company";
+import { companyChanged, companyVatRate } from "@/lib/company";
 import { COUNTRY_GROUPS, CURRENCIES, countryByCode, setActiveCurrency } from "@/lib/currency";
 
 const TABS = [
@@ -71,7 +71,9 @@ function SettingsContent() {
 
 /* ─────────────── Entreprise ─────────────── */
 
-const emptyCompany = { legal_name: "", logo_url: "", ninea: "", rccm: "", social_address: "", email: "", pro_phone: "", country: "SN", region: "Dakar", currency: "XOF", brand_color: "" };
+const emptyCompany = { legal_name: "", logo_url: "", ninea: "", rccm: "", social_address: "", email: "", pro_phone: "", country: "SN", region: "Dakar", currency: "XOF", brand_color: "", vat_enabled: false, vat_rate: "18" };
+type CompanyForm = typeof emptyCompany;
+type TextKey = { [K in keyof CompanyForm]: CompanyForm[K] extends string ? K : never }[keyof CompanyForm];
 
 function CompanyTab() {
   const { org, isAdmin, refresh } = useOrg();
@@ -92,7 +94,8 @@ function CompanyTab() {
       .then(({ data }) => {
         if (data) {
           setSettingsId(data.id);
-          setForm(Object.fromEntries(Object.keys(emptyCompany).map((k) => [k, data[k] ?? (emptyCompany as any)[k]])) as typeof emptyCompany);
+          const loaded = Object.fromEntries(Object.keys(emptyCompany).map((k) => [k, data[k] ?? (emptyCompany as any)[k]])) as CompanyForm;
+          setForm({ ...loaded, vat_enabled: data.vat_enabled === true, vat_rate: String(companyVatRate(data)) });
         } else {
           setForm((f) => ({ ...f, legal_name: org?.name ?? "" }));
         }
@@ -100,7 +103,7 @@ function CompanyTab() {
       });
   }, [org?.name]);
 
-  const set = (k: keyof typeof emptyCompany, v: string) => {
+  const set = (k: TextKey, v: string) => {
     setForm((f) => ({ ...f, [k]: v }));
     setSaved(false);
   };
@@ -125,17 +128,28 @@ function CompanyTab() {
     e.preventDefault();
     setSaving(true);
     setError("");
-    const payload = { ...form, brand_color: isHexColor(form.brand_color) ? form.brand_color : null };
+    const rate = Number(form.vat_rate.replace(",", "."));
+    if (form.vat_enabled && !(rate > 0 && rate <= 100)) {
+      setSaving(false);
+      return setError("Taux de TVA invalide : entrez un nombre entre 0 et 100, par exemple 18.");
+    }
+    const payload = {
+      ...form,
+      brand_color: isHexColor(form.brand_color) ? form.brand_color : null,
+      vat_rate: rate > 0 && rate <= 100 ? rate : 18,
+    };
     const write = (p: Partial<typeof payload>) =>
       settingsId ? supabase.from("company_settings").update(p).eq("id", settingsId) : supabase.from("company_settings").insert(p);
     let { error: err } = await write(payload);
-    // Base pas encore mise à jour (colonnes brand_color / country absentes) : on enregistre le reste.
-    if (err && /brand_color|country/.test(err.message)) {
-      const { brand_color: _color, country: _country, ...rest } = payload;
+    // Base pas encore mise à jour (colonnes récentes absentes) : on enregistre le reste.
+    if (err && /brand_color|country|vat_enabled|vat_rate/.test(err.message)) {
+      const { brand_color: _color, country: _country, vat_enabled: _vat, vat_rate: _rate, ...rest } = payload;
       void _color;
       void _country;
+      void _vat;
+      void _rate;
       ({ error: err } = await write(rest));
-      if (!err) setError("Informations enregistrées. Le pays et la couleur des factures seront gardés après la mise à jour de la base de données.");
+      if (!err) setError("Informations enregistrées. Le pays, la couleur des factures et la TVA seront gardés après la mise à jour de la base de données.");
     }
     setActiveCurrency(form.currency);
     companyChanged();
@@ -245,6 +259,41 @@ function CompanyTab() {
           </select>
           <p className="mt-1 text-xs text-gray-500">Factures, devis, caisse et rapports s&apos;affichent dans cette devise. Votre abonnement WURE reste en FCFA.</p>
         </Field>
+      </fieldset>
+
+      <fieldset disabled={!isAdmin} className="rounded-xl border border-gray-200 p-4">
+        <label className="flex cursor-pointer items-start justify-between gap-4">
+          <span>
+            <span className="block font-semibold text-ink">Facturer la TVA</span>
+            <span className="block text-sm text-gray-500">
+              {form.vat_enabled
+                ? "La TVA est ajoutée au total de vos nouvelles factures et devis."
+                : "Vos factures et devis sont sans TVA. Activez-la si votre entreprise y est assujettie."}
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={form.vat_enabled}
+            onChange={(e) => {
+              setForm((f) => ({ ...f, vat_enabled: e.target.checked }));
+              setSaved(false);
+            }}
+            className="peer sr-only"
+          />
+          <span
+            aria-hidden
+            className="relative mt-1 h-6 w-11 shrink-0 rounded-full bg-gray-300 transition-colors peer-checked:bg-sky-600 peer-focus-visible:ring-2 peer-focus-visible:ring-sky-400 peer-focus-visible:ring-offset-2 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5"
+          />
+        </label>
+        {form.vat_enabled && (
+          <div className="mt-4 max-w-[220px]">
+            <Field label="Taux de TVA (%)">
+              <Input inputMode="decimal" value={form.vat_rate} onChange={(e) => set("vat_rate", e.target.value.replace(/[^0-9.,]/g, ""))} />
+            </Field>
+            <p className="mt-1 text-xs text-gray-500">18 % au Sénégal et dans l&apos;UEMOA. Modifiable selon votre pays.</p>
+          </div>
+        )}
       </fieldset>
 
       {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}

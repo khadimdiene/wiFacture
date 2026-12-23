@@ -6,7 +6,7 @@ import { formatCurrency, formatDate } from "@/lib/utils";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { supabase } from "@/lib/supabase";
 import { useOrg } from "@/lib/org-context";
-import { useCompanySettings, useInvoiceColor } from "@/lib/company";
+import { companyVatRate, formatRate, useCompanySettings, useInvoiceColor } from "@/lib/company";
 import { readableOnWhite, tint } from "@/lib/brand-color";
 
 interface InvoicePreviewProps {
@@ -46,6 +46,11 @@ export function InvoicePreview({ invoice, client }: InvoicePreviewProps) {
   const customerName = shown?.name || invoice.customer;
   const title = (invoice.documentType || "Facture").toUpperCase();
   const companyName = company?.legal_name || org?.name || "WURE";
+  // La TVA n'apparaît que si le document en contient (taux retrouvé à partir des montants).
+  const subtotal = invoice.subtotal || 0;
+  const tax = invoice.taxAmount || 0;
+  const hasVat = tax > 0;
+  const vatRate = hasVat && subtotal > 0 ? Math.round((tax / subtotal) * 1000) / 10 : companyVatRate(company);
 
   return (
     <div className="paper relative flex min-h-[1060px] w-full flex-col bg-white px-12 pb-10 pt-12 text-[15px] text-gray-900 [print-color-adjust:exact] [-webkit-print-color-adjust:exact]">
@@ -132,16 +137,20 @@ export function InvoicePreview({ invoice, client }: InvoicePreviewProps) {
 
       <div className="flex justify-end border-t border-gray-200 pt-6">
         <div className="w-[300px] space-y-3">
-          <div className="flex justify-between text-gray-600">
-            <span>Sous-total</span>
-            <span>{formatCurrency(invoice.subtotal || 0)}</span>
-          </div>
-          <div className="flex justify-between text-gray-600">
-            <span>TVA (18 %)</span>
-            <span>{formatCurrency(invoice.taxAmount || 0)}</span>
-          </div>
-          <div className="flex justify-between border-t border-gray-200 pt-3 text-xl font-bold text-gray-900">
-            <span>Total TTC</span>
+          {hasVat && (
+            <>
+              <div className="flex justify-between text-gray-600">
+                <span>Total HT</span>
+                <span>{formatCurrency(subtotal)}</span>
+              </div>
+              <div className="flex justify-between text-gray-600">
+                <span>TVA ({formatRate(vatRate)})</span>
+                <span>{formatCurrency(tax)}</span>
+              </div>
+            </>
+          )}
+          <div className={`flex justify-between text-xl font-bold text-gray-900 ${hasVat ? "border-t border-gray-200 pt-3" : ""}`}>
+            <span>{hasVat ? "Total TTC" : "Total"}</span>
             <span style={{ color: ink }}>{formatCurrency(invoice.amount || 0)}</span>
           </div>
         </div>

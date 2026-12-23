@@ -11,7 +11,7 @@ import { Plus, Trash2, Send, Eye, EyeOff, AlertTriangle, Printer, Palette } from
 import Link from "next/link";
 import { ProductNameField, type CatalogProduct } from "@/components/invoices/ProductNameField";
 import { ClientField, createClient, findClientByName, type ClientOption } from "@/components/clients/ClientField";
-import { useCompanySettings } from "@/lib/company";
+import { companyVatRate, formatRate, useCompanySettings } from "@/lib/company";
 import { printHtml } from "@/lib/print";
 import { formatCurrency } from "@/lib/utils";
 import { format } from "date-fns";
@@ -50,6 +50,8 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
   const [showUnsavedModal, setShowUnsavedModal] = useState(false);
   const [pendingNavigation, setPendingNavigation] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  // TVA de ce document : null = réglage de l'entreprise (ou celui de la facture modifiée).
+  const [vatChoice, setVatChoice] = useState<boolean | null>(null);
 
   useEffect(() => {
     const fetchClients = async () => {
@@ -107,7 +109,13 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
   };
 
   const subtotal = items.reduce((acc, item) => acc + (item.total || 0), 0);
-  const taxAmount = Math.round(subtotal * 0.18);
+  // Facture modifiée : on garde son taux d'origine ; sinon le taux des paramètres.
+  const initialTax = Number(initialData?.taxAmount) || 0;
+  const initialSub = Number(initialData?.subtotal) || 0;
+  const initialRate = initialTax > 0 && initialSub > 0 ? Math.round((initialTax / initialSub) * 1000) / 10 : 0;
+  const vatOn = vatChoice ?? (initialData?.id ? initialTax > 0 : company?.vat_enabled === true);
+  const vatRate = initialRate || companyVatRate(company);
+  const taxAmount = vatOn ? Math.round((subtotal * vatRate) / 100) : 0;
   const totalAmount = subtotal + taxAmount;
 
   const handleAddItem = () => {
@@ -413,16 +421,29 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
           </div>
 
           <div className="space-y-3 bg-gray-50 p-4 rounded-xl border border-gray-200">
-            <div className="flex justify-between text-sm text-gray-600">
-              <span>Sous-total</span>
-              <span className="font-medium">{formatCurrency(subtotal)}</span>
-            </div>
-            <div className="flex justify-between text-sm text-gray-600">
-              <span>TVA (18%)</span>
-              <span className="font-medium">{formatCurrency(taxAmount)}</span>
-            </div>
+            <label className="flex cursor-pointer items-center gap-2 text-sm text-gray-700">
+              <input
+                type="checkbox"
+                checked={vatOn}
+                onChange={(e) => setVatChoice(e.target.checked)}
+                className="h-4 w-4 rounded border-gray-300 accent-sky-600"
+              />
+              Appliquer la TVA ({formatRate(vatRate)})
+            </label>
+            {vatOn && (
+              <>
+                <div className="flex justify-between text-sm text-gray-600">
+                  <span>Total HT</span>
+                  <span className="font-medium">{formatCurrency(subtotal)}</span>
+                </div>
+                <div className="flex justify-between text-sm text-gray-600">
+                  <span>TVA ({formatRate(vatRate)})</span>
+                  <span className="font-medium">{formatCurrency(taxAmount)}</span>
+                </div>
+              </>
+            )}
             <div className="flex justify-between text-lg font-bold text-gray-900 pt-2 border-t border-gray-200 mt-2">
-              <span>Total TTC</span>
+              <span>{vatOn ? "Total TTC" : "Total"}</span>
               <span>{formatCurrency(totalAmount)}</span>
             </div>
           </div>

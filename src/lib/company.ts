@@ -14,6 +14,23 @@ export interface CompanySettings {
   ninea?: string | null;
   rccm?: string | null;
   brand_color?: string | null;
+  /** L'entreprise facture la TVA (désactivé par défaut : toutes ne la facturent pas). */
+  vat_enabled?: boolean | null;
+  /** Taux de TVA en %, 18 par défaut (UEMOA). */
+  vat_rate?: number | string | null;
+}
+
+export const DEFAULT_VAT_RATE = 18;
+
+/** Taux de TVA choisi dans les paramètres (même s'il est désactivé). */
+export function companyVatRate(company: CompanySettings | null | undefined) {
+  const r = Number(company?.vat_rate);
+  return Number.isFinite(r) && r > 0 && r <= 100 ? r : DEFAULT_VAT_RATE;
+}
+
+/** Libellé d'un taux : 18 → « 18 % », 5.5 → « 5,5 % ». */
+export function formatRate(rate: number) {
+  return `${rate.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} %`;
 }
 
 const EVENT = "company:changed";
