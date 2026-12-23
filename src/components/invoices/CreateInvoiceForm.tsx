@@ -10,6 +10,7 @@ import { DatePicker } from "@/components/ui/DatePicker";
 import { Plus, Trash2, Send, Eye, EyeOff, AlertTriangle, Printer, Palette } from "lucide-react";
 import Link from "next/link";
 import { ProductNameField, type CatalogProduct } from "@/components/invoices/ProductNameField";
+import { ClientField, createClient, findClientByName, type ClientOption } from "@/components/clients/ClientField";
 import { useCompanySettings } from "@/lib/company";
 import { printHtml } from "@/lib/print";
 import { formatCurrency } from "@/lib/utils";
@@ -36,6 +37,8 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
   
   const [clients, setClients] = useState<any[]>([]);
   const [clientId, setClientId] = useState(initialData?.clientId || "");
+  // Texte tapé dans le champ Client (null = on affiche le client choisi).
+  const [clientQuery, setClientQuery] = useState<string | null>(null);
   const [documentType, setDocumentType] = useState(initialData?.documentType || "Facture");
   const [date, setDate] = useState<Date | undefined>(initialData?.date ? new Date(initialData.date) : new Date());
   const [dueDate, setDueDate] = useState<Date | undefined>(initialData?.dueDate ? new Date(initialData.dueDate) : undefined);
@@ -74,8 +77,8 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
   }, [currentStore?.id]);
 
   useEffect(() => {
-    if (clientId || dueDate || items.length > 0) setIsDirty(true);
-  }, [clientId, dueDate, items]);
+    if (clientId || clientQuery || dueDate || items.length > 0) setIsDirty(true);
+  }, [clientId, clientQuery, dueDate, items]);
 
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -139,10 +142,33 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
   };
 
   const selectedClient = clients.find(c => c.id === clientId);
+  const clientText = clientQuery ?? selectedClient?.name ?? "";
+
+  const addClient = (c: ClientOption) => {
+    setClients((list) => [...list.filter((x) => x.id !== c.id), c].sort((a, b) => a.name.localeCompare(b.name, "fr")));
+    setClientId(c.id);
+    setClientQuery(null);
+  };
 
   const saveInvoice = async (status: string) => {
-    if (!clientId) {
-      toast("Veuillez sélectionner un client.", "error");
+    // Nom tapé sans choisir dans la liste : client existant du même nom, sinon il est créé.
+    let client = selectedClient as ClientOption | undefined;
+    const typed = (clientQuery ?? "").trim();
+    if (!client && typed) {
+      client = findClientByName(clients, typed) ?? undefined;
+      if (!client) {
+        try {
+          client = await createClient({ name: typed });
+          toast(`Client « ${client.name} » ajouté à vos clients`);
+        } catch (err) {
+          toast(`Client non créé : ${err instanceof Error ? err.message : String(err)}`, "error");
+          return;
+        }
+      }
+      addClient(client);
+    }
+    if (!client) {
+      toast("Choisissez un client ou tapez le nom d'un nouveau client.", "error");
       return;
     }
     setIsSaving(true);
@@ -150,8 +176,8 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
     const invoicePayload = {
       reference,
       document_type: documentType,
-      client_id: clientId,
-      customer: selectedClient?.name || "Client inconnu",
+      client_id: client.id,
+      customer: client.name,
       amount: totalAmount,
       subtotal,
       tax_amount: taxAmount,
@@ -290,12 +316,25 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <Label htmlFor="client">Client (Facturé à) <span className="text-red-500">*</span></Label>
-                <Select id="client" value={clientId} onChange={(e) => setClientId(e.target.value)}>
-                  <option value="">Sélectionner un client...</option>
-                  {clients.map(client => (
-                    <option key={client.id} value={client.id}>{client.name}</option>
-                  ))}
-                </Select>
+                <ClientField
+                  id="client"
+                  clients={clients}
+                  value={clientText}
+                  selectedId={clientId}
+                  onQueryChange={(q) => {
+                    setClientQuery(q);
+                    // Le texte ne correspond plus au client choisi : il sera choisi ou créé à l'enregistrement.
+                    if (selectedClient && q.trim() !== selectedClient.name) setClientId("");
+                  }}
+                  onSelect={(c) => {
+                    setClientId(c.id);
+                    setClientQuery(null);
+                  }}
+                  onCreated={(c) => {
+                    addClient(c);
+                    toast(`Client « ${c.name} » créé`);
+                  }}
+                />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="reference">Numéro de document</Label>
@@ -412,7 +451,7 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
         <div className="flex-grow overflow-y-auto [scrollbar-gutter:stable] scrollbar-thin scrollbar-thumb-gray-300 rounded-xl border border-gray-200 bg-gray-50 shadow-sm p-4 sm:p-6">
           <div className="overflow-hidden rounded-lg shadow-sm">
             <FitToWidth innerId="invoice-preview-container">
-              <InvoicePreview invoice={invoiceData} client={selectedClient} />
+              <InvoicePreview invoice={invoiceData} client={selectedClient ?? (clientQuery?.trim() ? { id: "", name: clientQuery.trim() } : undefined)} />
             </FitToWidth>
           </div>
         </div>

@@ -10,6 +10,7 @@ import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { supabase } from "@/lib/supabase";
 import { useToast } from "@/components/ui/Toast";
 import { friendlyError } from "@/lib/org-context";
+import { ClientField, createClient, findClientByName, type ClientOption } from "@/components/clients/ClientField";
 
 interface Quote {
   id: string;
@@ -78,9 +79,26 @@ export default function QuotesPage() {
   };
 
   const [createForm, setCreateForm] = useState({ customer: "", amount: "" });
+  const [clients, setClients] = useState<ClientOption[]>([]);
+  const [clientId, setClientId] = useState("");
+
+  useEffect(() => {
+    supabase.from("clients").select("id, name, phone, email").order("name").then(({ data }) => setClients((data ?? []) as ClientOption[]));
+  }, []);
 
   const handleCreate = async () => {
-    if (!createForm.customer || !createForm.amount) return toast("Indiquez le client et le montant", "error");
+    const name = createForm.customer.trim();
+    if (!name || !createForm.amount) return toast("Indiquez le client et le montant", "error");
+    // Nouveau nom : le client est ajouté à vos clients en même temps que le devis.
+    if (!findClientByName(clients, name)) {
+      try {
+        const c = await createClient({ name });
+        setClients((list) => [...list, c]);
+        toast(`Client « ${c.name} » ajouté à vos clients`);
+      } catch (err) {
+        return toast(`Client non créé : ${err instanceof Error ? err.message : String(err)}`, "error");
+      }
+    }
     const newQuote = {
       reference: `DEV-${new Date().getFullYear()}-${String(quotes.length + 1).padStart(3, '0')}`,
       customer: createForm.customer,
@@ -95,6 +113,7 @@ export default function QuotesPage() {
     }
     setQuotes([{ id: data.id, ...newQuote }, ...quotes]);
     setCreateForm({ customer: "", amount: "" });
+    setClientId("");
     setIsCreateModalOpen(false);
     toast(`Devis ${newQuote.reference} enregistré`);
   };
@@ -106,7 +125,25 @@ export default function QuotesPage() {
         <div className="space-y-4 max-w-md mx-auto">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Client</label>
-            <Input placeholder="Nom du client" value={createForm.customer} onChange={e => setCreateForm({ ...createForm, customer: e.target.value })} />
+            <ClientField
+              clients={clients}
+              value={createForm.customer}
+              selectedId={clientId}
+              onQueryChange={(q) => {
+                setCreateForm((f) => ({ ...f, customer: q }));
+                setClientId("");
+              }}
+              onSelect={(c) => {
+                setCreateForm((f) => ({ ...f, customer: c.name }));
+                setClientId(c.id);
+              }}
+              onCreated={(c) => {
+                setClients((list) => [...list, c]);
+                setCreateForm((f) => ({ ...f, customer: c.name }));
+                setClientId(c.id);
+                toast(`Client « ${c.name} » créé`);
+              }}
+            />
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Montant estimé ({currencySymbol()})</label>
