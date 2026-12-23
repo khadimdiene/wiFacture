@@ -55,10 +55,17 @@ const NO_CATEGORY = "Autres produits";
 // Ticket de caisse : montant dans la devise de l'entreprise.
 const fmtF = (n: number) => formatCurrency(Number(n));
 
+type Tier = "détail" | "gros";
 interface CartLine {
   product: Product;
   qty: number;
+  tier: Tier;
 }
+
+const hasWholesale = (p: Product) => p.wholesale_price != null;
+/** Prix unitaire selon le choix Détail / Gros (le serveur applique la même règle). */
+const unitPrice = (p: Product, tier: Tier) => (tier === "gros" && p.wholesale_price != null ? Number(p.wholesale_price) : Number(p.price));
+const linePrice = (l: CartLine) => unitPrice(l.product, l.tier);
 
 interface SaleItem {
   name: string;
@@ -92,7 +99,7 @@ export default function PosPage() {
   const [lastSale, setLastSale] = useState<Sale | null>(null);
   const [sales, setSales] = useState<Sale[]>([]);
   const [cancelTarget, setCancelTarget] = useState<Sale | null>(null);
-  const [picker, setPicker] = useState<{ product: Product; qty: string } | null>(null);
+  const [picker, setPicker] = useState<{ product: Product; qty: string; tier: Tier } | null>(null);
   const [scanning, setScanning] = useState(false);
   const [openSale, setOpenSale] = useState<Sale | null>(null);
   // Session de caisse : undefined = vérification, null = caisse fermée.
@@ -198,7 +205,7 @@ export default function PosPage() {
 
   const qtyInCart = (id: string) => cart.find((l) => l.product.id === id)?.qty ?? 0;
   const available = (p: Product) => (p.track_stock ? p.stock - qtyInCart(p.id) : Infinity);
-  const total = cart.reduce((s, l) => s + l.product.price * l.qty, 0);
+  const total = cart.reduce((s, l) => s + linePrice(l) * l.qty, 0);
   const itemsCount = cart.reduce((s, l) => s + l.qty, 0);
   const change = method === "Espèces" && cashGiven ? Number(cashGiven) - total : null;
   const validSales = sales.filter((s) => s.status === "validée");
@@ -287,7 +294,8 @@ export default function PosPage() {
   const openPicker = (p: Product) => {
     const inCart = qtyInCart(p.id);
     if (!inCart && p.track_stock && p.stock <= 0) return toast(`« ${p.name} » est en rupture de stock`, "error");
-    setPicker({ product: p, qty: String(inCart || 1) });
+    const line = cart.find((l) => l.product.id === p.id);
+    setPicker({ product: p, qty: String(inCart || 1), tier: line?.tier ?? "détail" });
   };
   const confirmPicker = () => {
     if (!picker) return;
@@ -296,9 +304,11 @@ export default function PosPage() {
     if (!Number.isFinite(qty) || qty < 1) return toast("Indiquez une quantité d'au moins 1", "error");
     if (p.track_stock && qty > p.stock) return toast(`Stock insuffisant : il reste ${p.stock} « ${p.name} »`, "error");
     const had = qtyInCart(p.id);
-    setCart((c) => (had ? c.map((l) => (l.product.id === p.id ? { ...l, qty } : l)) : [...c, { product: p, qty }]));
+    const tier: Tier = hasWholesale(p) ? picker.tier : "détail";
+    setCart((c) => (had ? c.map((l) => (l.product.id === p.id ? { ...l, qty, tier } : l)) : [...c, { product: p, qty, tier }]));
     setPicker(null);
-    toast(had ? `Quantité mise à jour : ${qty} × ${p.name}` : `Ajouté au panier : ${qty} × ${p.name}`);
+    const label = tier === "gros" ? " (prix de gros)" : "";
+    toast(had ? `Mis à jour : ${qty} × ${p.name}${label}` : `Ajouté au panier : ${qty} × ${p.name}${label}`);
   };
   const removeFromPicker = () => {
     if (!picker) return;
@@ -306,6 +316,7 @@ export default function PosPage() {
     toast(`« ${picker.product.name} » retiré du panier`);
     setPicker(null);
   };
+  const setTier = (id: string, tier: Tier) => setCart((c) => c.map((l) => (l.product.id === id ? { ...l, tier } : l)));
   const setQty = (id: string, qty: number) => {
     setCart((c) =>
       qty <= 0
@@ -338,7 +349,7 @@ export default function PosPage() {
         setSearch("");
         const inCart = cart.find((l) => l.product.id === found.id)?.qty ?? 0;
         if (!inCart && found.track_stock && found.stock <= 0) return toast(`« ${found.name} » est en rupture de stock`, "error");
-        setPicker({ product: found, qty: String(inCart || 1) });
+        setPicker({ product: found, qty: String(inCart || 1), tier: cart.find((l) => l.product.id === found.id)?.tier ?? "détail" });
         return;
       }
       // Pas de code exact : c'était sans doute une recherche par nom.
@@ -417,7 +428,7 @@ export default function PosPage() {
       const res = await supabase.rpc("pos_checkout", {
         p_store_id: currentStore.id,
         p_payment_method: method,
-        p_items: cart.map((l) => ({ product_id: l.product.id, quantity: l.qty })),
+        p_items: cart.map((l) => ({ product_id: l.product.id, quantity: l.qty, ...(l.tier === "gros" ? { tier: "gros" } : {}) })),
       });
       data = res.data;
       if (res.error) failure = friendlyError(res.error.message);
@@ -431,10 +442,17 @@ export default function PosPage() {
       toast(`Encaissement échoué : ${failure}`, "error");
       return;
     }
-    toast(`Vente enregistrée : ${formatCurrency(total)} en ${method}`);
+    const saved = data as Sale;
+    // Montant confirmé par le serveur (c'est lui qui applique les prix).
+    toast(`Vente enregistrée : ${formatCurrency(Number(saved.total ?? total))} en ${method}`);
     const sale: Sale = {
-      ...(data as Sale),
-      sale_items: cart.map((l) => ({ name: l.product.name, quantity: l.qty, unit_price: l.product.price, total: l.product.price * l.qty })),
+      ...saved,
+      sale_items: cart.map((l) => ({
+        name: l.tier === "gros" ? `${l.product.name} (gros)` : l.product.name,
+        quantity: l.qty,
+        unit_price: linePrice(l),
+        total: linePrice(l) * l.qty,
+      })),
     };
     setLastSale(sale);
     setCart([]);
@@ -478,6 +496,7 @@ export default function PosPage() {
     setCashGiven,
     change,
     setQty,
+    setTier,
     onCheckout: checkout,
     paying,
     error,
@@ -507,7 +526,10 @@ export default function PosPage() {
           <span className="flex flex-1 flex-col justify-between p-2.5">
             <span className="line-clamp-2 text-sm font-semibold leading-snug text-ink">{p.name}</span>
             <span className="mt-1.5 flex flex-wrap items-end justify-between gap-x-1">
-              <span className="font-display text-base font-bold text-ink">{formatCurrency(p.price)}</span>
+              <span className="flex flex-col">
+                <span className="font-display text-base font-bold text-ink">{formatCurrency(p.price)}</span>
+                {hasWholesale(p) && <span className="text-[11px] font-medium text-gray-500">Gros {formatCurrency(Number(p.wholesale_price))}</span>}
+              </span>
               {p.track_stock && (
                 <span className={`whitespace-nowrap text-[11px] font-medium ${out ? "text-red-600" : left <= p.min_stock ? "text-amber-700" : "text-gray-400"}`}>
                   {out ? "Rupture" : `${left} dispo`}
@@ -718,6 +740,8 @@ export default function PosPage() {
           product={picker.product}
           qty={picker.qty}
           setQty={(q) => setPicker((pk) => (pk ? { ...pk, qty: q } : pk))}
+          tier={picker.tier}
+          setTier={(t) => setPicker((pk) => (pk ? { ...pk, tier: t } : pk))}
           inCart={qtyInCart(picker.product.id)}
           onConfirm={confirmPicker}
           onRemove={removeFromPicker}
@@ -875,13 +899,14 @@ function CartPanel(props: {
   setCashGiven: (v: string) => void;
   change: number | null;
   setQty: (id: string, q: number) => void;
+  setTier: (id: string, t: Tier) => void;
   onCheckout: () => void;
   paying: boolean;
   error: string;
   canWrite: boolean;
   onClose?: () => void;
 }) {
-  const { cart, total, method, setMethod, cashGiven, setCashGiven, change, setQty, onCheckout, paying, error, canWrite, onClose } = props;
+  const { cart, total, method, setMethod, cashGiven, setCashGiven, change, setQty, setTier, onCheckout, paying, error, canWrite, onClose } = props;
   const current = METHODS.find((m) => m.id === method)!;
   const missing = change !== null && change < 0;
   return (
@@ -907,11 +932,24 @@ function CartPanel(props: {
                 <ProductThumb name={l.product.name} src={l.product.images?.[0]} className="h-12 w-12 shrink-0 rounded-xl !text-sm" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-3">
-                    <p className="min-w-0 text-sm font-semibold leading-snug text-ink">{l.product.name}</p>
-                    <p className="shrink-0 whitespace-nowrap text-sm font-bold text-ink">{formatCurrency(l.product.price * l.qty)}</p>
+                    <p className="min-w-0 text-sm font-semibold leading-snug text-ink">
+                      {l.product.name}
+                      {l.tier === "gros" && <span className="ml-1.5 rounded-full bg-wax-light px-1.5 py-0.5 align-middle text-[10px] font-bold text-amber-900">Gros</span>}
+                    </p>
+                    <p className="shrink-0 whitespace-nowrap text-sm font-bold text-ink">{formatCurrency(linePrice(l) * l.qty)}</p>
                   </div>
                   <div className="mt-2 flex items-center justify-between gap-3">
-                    <p className="text-xs text-gray-500">{`${formatCurrency(l.product.price)} l'unité`}</p>
+                    {hasWholesale(l.product) ? (
+                      <button
+                        onClick={() => setTier(l.product.id, l.tier === "gros" ? "détail" : "gros")}
+                        className="text-left text-xs text-gray-500 underline decoration-dotted underline-offset-2"
+                        aria-label={`Passer au prix ${l.tier === "gros" ? "de détail" : "de gros"}`}
+                      >
+                        {`${formatCurrency(linePrice(l))} l'unité`} · {l.tier === "gros" ? "passer au détail" : "passer en gros"}
+                      </button>
+                    ) : (
+                      <p className="text-xs text-gray-500">{`${formatCurrency(linePrice(l))} l'unité`}</p>
+                    )}
                     <div className="flex items-center rounded-xl border border-gray-200">
                       <button onClick={() => setQty(l.product.id, l.qty - 1)} className="flex h-9 w-10 items-center justify-center text-gray-600" aria-label={l.qty === 1 ? `Retirer ${l.product.name}` : "Retirer un"}>
                         {l.qty === 1 ? <Trash2 className="h-4 w-4 text-red-500" /> : <Minus className="h-4 w-4" />}
@@ -1033,12 +1071,15 @@ function QuantitySheet(props: {
   product: Product;
   qty: string;
   setQty: (q: string) => void;
+  tier: Tier;
+  setTier: (t: Tier) => void;
   inCart: number;
   onConfirm: () => void;
   onRemove: () => void;
   onClose: () => void;
 }) {
-  const { product: p, qty, setQty, inCart, onConfirm, onRemove, onClose } = props;
+  const { product: p, qty, setQty, tier, setTier, inCart, onConfirm, onRemove, onClose } = props;
+  const price = unitPrice(p, tier);
   const n = Math.max(0, Math.floor(Number(qty) || 0));
   const max = p.track_stock ? p.stock : Infinity;
   const tooMany = n > max;
@@ -1059,7 +1100,7 @@ function QuantitySheet(props: {
           <div className="min-w-0 flex-1">
             <p className="font-display text-lg font-bold leading-snug text-ink">{p.name}</p>
             <p className="text-sm text-gray-500">
-              {`${formatCurrency(p.price)} l'unité`}
+              {`${formatCurrency(price)} l'unité`}
               {p.track_stock && <> · <span className={p.stock <= p.min_stock ? "text-amber-700" : ""}>{p.stock} en stock</span></>}
             </p>
           </div>
@@ -1067,6 +1108,24 @@ function QuantitySheet(props: {
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {hasWholesale(p) && (
+          <div className="mt-5 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Prix">
+            {(["détail", "gros"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="radio"
+                aria-checked={tier === t}
+                onClick={() => setTier(t)}
+                className={`rounded-2xl border-2 px-3 py-2.5 text-left ${tier === t ? "border-sky-700 bg-sky-700 text-white" : "border-gray-200 bg-white text-ink"}`}
+              >
+                <span className={`block text-xs font-semibold ${tier === t ? "text-white/80" : "text-gray-500"}`}>{t === "gros" ? "Prix de gros" : "Prix de détail"}</span>
+                <span className="block font-display text-base font-bold">{formatCurrency(unitPrice(p, t))}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="mt-5 flex items-center gap-3">
           <button type="button" onClick={() => step(-1)} disabled={n <= 1} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-gray-200 text-ink disabled:text-gray-300" aria-label="Moins un">
@@ -1107,7 +1166,7 @@ function QuantitySheet(props: {
           className="mt-5 flex h-14 w-full items-center justify-between rounded-2xl bg-wax px-5 text-base font-bold text-ink transition-transform hover:bg-wax-dark active:scale-[0.98] disabled:opacity-40"
         >
           <span>{inCart ? "Mettre à jour" : "Ajouter au panier"}</span>
-          <span>{formatCurrency(p.price * n)}</span>
+          <span>{formatCurrency(price * n)}</span>
         </button>
         {inCart > 0 && (
           <button type="button" onClick={onRemove} className="mt-2 h-11 w-full rounded-xl text-sm font-semibold text-red-600">

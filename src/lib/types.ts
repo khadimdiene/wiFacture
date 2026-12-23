@@ -40,6 +40,8 @@ export interface Product {
   sku: string | null;
   category: string | null;
   price: number;
+  /** Prix de gros facultatif (null = vendu seulement au détail). */
+  wholesale_price?: number | null;
   cost_price: number;
   stock: number;
   min_stock: number;

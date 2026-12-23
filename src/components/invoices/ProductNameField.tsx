@@ -11,6 +11,8 @@ export interface CatalogProduct {
   stock: number | null;
   track_stock: boolean | null;
   category: string | null;
+  /** « Gros » ou « Détail » quand le produit a deux prix. */
+  tier?: string;
 }
 
 const norm = (s: string) =>
@@ -119,7 +121,12 @@ export function ProductNameField({
               >
                 <Package className="h-4 w-4 shrink-0 text-gray-400" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-ink">{p.name}</span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate text-sm font-semibold text-ink">{p.name}</span>
+                    {p.tier && (
+                      <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${p.tier === "Gros" ? "bg-wax-light text-amber-900" : "bg-gray-100 text-gray-600"}`}>{p.tier}</span>
+                    )}
+                  </span>
                   <span className={`block text-xs ${out ? "text-red-600" : "text-gray-500"}`}>
                     {p.track_stock ? (out ? "Rupture de stock" : `${p.stock} en stock`) : "Sans suivi de stock"}
                     {p.category ? ` · ${p.category}` : ""}

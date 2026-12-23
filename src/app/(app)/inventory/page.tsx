@@ -24,7 +24,7 @@ type Photo = { url?: string; blob?: Blob; preview: string };
 const MAX_PHOTOS = 2;
 
 
-const emptyForm = { name: "", category: "", sku: "", price: "", cost_price: "", stock: "", min_stock: "", track_stock: true };
+const emptyForm = { name: "", category: "", sku: "", price: "", wholesale: false, wholesale_price: "", cost_price: "", stock: "", min_stock: "", track_stock: true };
 
 export default function InventoryPage() {
   const toast = useToast();
@@ -173,6 +173,8 @@ export default function InventoryPage() {
       category: p.category ?? "",
       sku: p.sku ?? "",
       price: String(p.price),
+      wholesale: p.wholesale_price != null,
+      wholesale_price: p.wholesale_price != null ? String(p.wholesale_price) : "",
       cost_price: p.cost_price ? String(p.cost_price) : "",
       stock: String(p.stock),
       min_stock: p.min_stock ? String(p.min_stock) : "",
@@ -188,6 +190,7 @@ export default function InventoryPage() {
     if (!currentStore) return;
     if (!form.name.trim()) return setError("Donnez un nom au produit.");
     if (!form.price || Number(form.price) < 0) return setError("Indiquez un prix de vente.");
+    if (form.wholesale && (form.wholesale_price === "" || Number(form.wholesale_price) < 0)) return setError("Indiquez le prix de gros, ou décochez « Vendre aussi en gros ».");
     if (!editing && photos.length === 0) return setError("Ajoutez au moins une photo : elle aide à reconnaître le produit à la caisse.");
     if (!org) return;
     setSaving(true);
@@ -216,17 +219,27 @@ export default function InventoryPage() {
       category: form.category.trim() || null,
       sku: form.sku.trim() || null,
       price: Number(form.price),
+      wholesale_price: form.wholesale ? Number(form.wholesale_price) : null,
       cost_price: Number(form.cost_price || 0),
       stock: Number(form.stock || 0),
       min_stock: Number(form.min_stock || 0),
       track_stock: form.track_stock,
       store_id: currentStore.id,
     };
-    const { error: err } = editing
-      ? await supabase.from("products").update(payload).eq("id", editing.id)
-      : await supabase.from("products").insert(payload);
+    const write = (p: Partial<typeof payload>) =>
+      editing ? supabase.from("products").update(p).eq("id", editing.id) : supabase.from("products").insert(p);
+    let { error: err } = await write(payload);
+    // Base pas encore mise à jour (colonne prix de gros absente) : on enregistre le reste.
+    let wholesaleLater = false;
+    if (err && /wholesale_price/.test(err.message)) {
+      const { wholesale_price: _w, ...rest } = payload;
+      void _w;
+      ({ error: err } = await write(rest));
+      wholesaleLater = form.wholesale;
+    }
     setSaving(false);
     if (err) return setError(friendlyError(err.message));
+    if (wholesaleLater) toast("Produit enregistré. Le prix de gros sera disponible après la mise à jour de la base de données.", "info");
     // 2. Photos retirées : on libère la place dans le stockage.
     const removed = (editing?.images ?? []).filter((u) => !urls.includes(u)).map((u) => storagePathFromUrl(u, "products")).filter(Boolean) as string[];
     if (removed.length) supabase.storage.from("products").remove(removed);
@@ -351,7 +364,10 @@ export default function InventoryPage() {
                     <button onClick={() => openEdit(p)} className="mt-1 text-xs font-semibold text-sky-700 underline">Ajouter une photo</button>
                   )}
                 </div>
-                <p className="shrink-0 font-display text-lg font-bold text-ink">{formatCurrency(p.price)}</p>
+                <div className="shrink-0 text-right">
+                  <p className="font-display text-lg font-bold text-ink">{formatCurrency(p.price)}</p>
+                  {p.wholesale_price != null && <p className="text-xs font-medium text-gray-500">Gros : {formatCurrency(p.wholesale_price)}</p>}
+                </div>
               </div>
               <div className="mt-3 flex items-center justify-between gap-2">
                 {p.track_stock ? (
@@ -449,6 +465,22 @@ export default function InventoryPage() {
             <Field label={`Prix d'achat (${currencySymbol()})`} id="cost" hint="Facultatif">
               <Input id="cost" type="number" inputMode="numeric" min={0} value={form.cost_price} onChange={(e) => setForm({ ...form, cost_price: e.target.value })} />
             </Field>
+          </div>
+          <div className="rounded-xl border border-gray-200 p-3">
+            <label className="flex items-center gap-2 text-sm font-medium text-ink">
+              <input type="checkbox" checked={form.wholesale} onChange={(e) => setForm({ ...form, wholesale: e.target.checked })} className="h-4 w-4 rounded border-gray-300 text-sky-600" />
+              Vendre aussi en gros (2e prix)
+            </label>
+            {form.wholesale ? (
+              <div className="mt-3">
+                <Field label={`Prix de gros (${currencySymbol()})`} id="wholesale" hint="Prix unitaire pour les grossistes">
+                  <Input id="wholesale" type="number" inputMode="numeric" min={0} value={form.wholesale_price} onChange={(e) => setForm({ ...form, wholesale_price: e.target.value })} />
+                </Field>
+                <p className="mt-1 text-xs text-gray-500">À la caisse et sur les factures, vous choisirez Détail ou Gros.</p>
+              </div>
+            ) : (
+              <p className="mt-1 pl-6 text-xs text-gray-500">Facultatif : pour les grossistes qui ont un prix de détail et un prix de gros.</p>
+            )}
           </div>
           <label className="flex items-center gap-2 text-sm text-ink">
             <input type="checkbox" checked={form.track_stock} onChange={(e) => setForm({ ...form, track_stock: e.target.checked })} className="h-4 w-4 rounded border-gray-300 text-sky-600" />

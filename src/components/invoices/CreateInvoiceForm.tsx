@@ -64,16 +64,24 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
 
   // Produits du stock, proposés dans le champ « Nom de l'article ».
   useEffect(() => {
-    let q = supabase.from("products").select("id, name, price, stock, track_stock, category, store_id").eq("is_active", true).order("name").limit(1000);
+    // « * » : inclut le prix de gros quand la base l'a (sans erreur sinon).
+    let q = supabase.from("products").select("*").eq("is_active", true).order("name").limit(1000);
     if (currentStore?.id) q = q.eq("store_id", currentStore.id);
     q.then(({ data }) => {
       const seen = new Set<string>();
       const list: CatalogProduct[] = [];
-      for (const p of (data ?? []) as (CatalogProduct & { store_id: string })[]) {
-        const key = p.name.trim().toLowerCase() + "|" + p.price;
+      for (const p of (data ?? []) as (CatalogProduct & { store_id: string; wholesale_price?: number | null })[]) {
+        const key = p.name.trim().toLowerCase() + "|" + p.price + "|" + (p.wholesale_price ?? "");
         if (seen.has(key)) continue;
         seen.add(key);
-        list.push({ ...p, price: Number(p.price) || 0 });
+        const base = { id: p.id, name: p.name, stock: p.stock, track_stock: p.track_stock, category: p.category };
+        if (p.wholesale_price != null) {
+          // Deux prix : on propose les deux dans la liste.
+          list.push({ ...base, price: Number(p.price) || 0, tier: "Détail" });
+          list.push({ ...base, id: `${p.id}:gros`, price: Number(p.wholesale_price) || 0, tier: "Gros" });
+        } else {
+          list.push({ ...base, price: Number(p.price) || 0 });
+        }
       }
       setProducts(list);
     });
