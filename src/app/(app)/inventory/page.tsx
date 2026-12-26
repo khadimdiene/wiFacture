@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Plus, Search, Minus, Pencil, Trash2, AlertTriangle, Store as StoreIcon, Camera, ScanLine, X, Tags } from "lucide-react";
+import { Plus, Search, Minus, Pencil, Trash2, AlertTriangle, Store as StoreIcon, Camera, ScanLine, X, Tags, ArrowLeftRight, History } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useOrg, friendlyError } from "@/lib/org-context";
 import { formatCurrency, currencySymbol } from "@/lib/utils";
@@ -19,6 +19,8 @@ import { ProductThumb } from "@/components/pos/ProductThumb";
 import { compressImage, storagePathFromUrl } from "@/lib/images";
 import { CategoryPicker, CategoryManager } from "@/components/inventory/CategoryPicker";
 
+interface TransferRow { id: string; from_store_id: string | null; to_store_id: string | null; product_name: string; quantity: number; created_at: string }
+
 /** Photo du formulaire : déjà en ligne (url) ou nouvelle, à envoyer (blob). */
 type Photo = { url?: string; blob?: Blob; preview: string };
 const MAX_PHOTOS = 2;
@@ -28,7 +30,15 @@ const emptyForm = { name: "", category: "", sku: "", price: "", wholesale: false
 
 export default function InventoryPage() {
   const toast = useToast();
-  const { currentStore, canWrite, plan, usage, refresh, org } = useOrg();
+  const { currentStore, canWrite, plan, usage, refresh, org, stores } = useOrg();
+  // Transfert entre boutiques (ex. dépôt → boutique) et son historique.
+  const otherStores = stores.filter((st) => st.id !== currentStore?.id);
+  const [transferFor, setTransferFor] = useState<Product | null>(null);
+  const [transferTo, setTransferTo] = useState("");
+  const [transferQty, setTransferQty] = useState("");
+  const [transferring, setTransferring] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [transfers, setTransfers] = useState<TransferRow[] | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -271,6 +281,51 @@ export default function InventoryPage() {
     refresh();
   };
 
+  const openTransfer = (p: Product) => {
+    setTransferFor(p);
+    setTransferTo(otherStores[0]?.id ?? "");
+    setTransferQty("");
+  };
+
+  const submitTransfer = async () => {
+    if (!transferFor) return;
+    const qty = Math.floor(Number(transferQty));
+    if (!transferTo) return toast("Choisissez la boutique d'arrivée.", "error");
+    if (!qty || qty < 1) return toast("Indiquez une quantité d'au moins 1.", "error");
+    if (qty > transferFor.stock) return toast(`Stock insuffisant : il reste ${transferFor.stock} « ${transferFor.name} ».`, "error");
+    setTransferring(true);
+    const { error: err } = await supabase.rpc("transfer_stock", { p_product: transferFor.id, p_to_store: transferTo, p_qty: qty });
+    setTransferring(false);
+    if (err) {
+      toast(
+        err.message.includes("Could not find the function")
+          ? "Le transfert n'est pas encore activé : exécutez la mise à jour SQL multi-boutique dans Supabase."
+          : friendlyError(err.message),
+        "error",
+      );
+      return;
+    }
+    const dest = stores.find((st) => st.id === transferTo)?.name ?? "l'autre boutique";
+    toast(`${qty} « ${transferFor.name} » transféré${qty > 1 ? "s" : ""} vers ${dest}`);
+    setTransferFor(null);
+    setTransfers(null);
+    await load();
+  };
+
+  const openHistory = () => {
+    setHistoryOpen(true);
+    supabase
+      .from("stock_transfers")
+      .select("id, from_store_id, to_store_id, product_name, quantity, created_at")
+      .order("created_at", { ascending: false })
+      .limit(50)
+      .then(({ data, error: err }) => {
+        if (err) toast(`Historique indisponible : ${friendlyError(err.message)}`, "error");
+        setTransfers((data ?? []) as TransferRow[]);
+      });
+  };
+  const storeName = (id: string | null) => stores.find((st) => st.id === id)?.name ?? "Boutique supprimée";
+
   if (!currentStore) {
     return (
       <EmptyState
@@ -290,11 +345,18 @@ export default function InventoryPage() {
           </p>
           <h2 className="font-display text-2xl font-bold text-ink">Stock</h2>
         </div>
-        {canWrite && (
-          <Button onClick={openCreate} disabled={limitReached} className="h-11 gap-2 rounded-xl bg-sky-600 px-4 hover:bg-sky-700">
-            <Plus className="h-4 w-4" /> Ajouter un produit
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          {otherStores.length > 0 && (
+            <Button variant="outline" onClick={openHistory} className="h-11 gap-2 rounded-xl px-3" aria-label="Historique des transferts entre boutiques">
+              <History className="h-4 w-4" /> <span className="hidden sm:inline">Transferts</span>
+            </Button>
+          )}
+          {canWrite && (
+            <Button onClick={openCreate} disabled={limitReached} className="h-11 gap-2 rounded-xl bg-sky-600 px-4 hover:bg-sky-700">
+              <Plus className="h-4 w-4" /> Ajouter un produit
+            </Button>
+          )}
+        </div>
       </div>
 
       {limitReached && (
@@ -389,6 +451,9 @@ export default function InventoryPage() {
                         <IconBtn label={`Retirer 1 ${p.name}`} onClick={() => adjust(p, -1)}><Minus className="h-4 w-4" /></IconBtn>
                         <IconBtn label={`Ajouter 1 ${p.name}`} onClick={() => adjust(p, 1)}><Plus className="h-4 w-4" /></IconBtn>
                       </>
+                    )}
+                    {p.track_stock && otherStores.length > 0 && (
+                      <IconBtn label={`Transférer ${p.name} vers une autre boutique`} onClick={() => openTransfer(p)}><ArrowLeftRight className="h-4 w-4" /></IconBtn>
                     )}
                     <IconBtn label={`Modifier ${p.name}`} onClick={() => openEdit(p)}><Pencil className="h-4 w-4" /></IconBtn>
                     <IconBtn label={`Supprimer ${p.name}`} onClick={() => setDeleteTarget(p)} danger><Trash2 className="h-4 w-4" /></IconBtn>
@@ -529,6 +594,58 @@ export default function InventoryPage() {
           }}
         />
       )}
+
+      <Modal isOpen={!!transferFor} onClose={() => setTransferFor(null)} title="Transférer vers une autre boutique">
+        {transferFor && (
+          <div className="space-y-4">
+            <p className="text-sm text-gray-600">
+              <b className="text-ink">{transferFor.name}</b> : {transferFor.stock} en stock à {currentStore.name}. Les articles sont retirés d&apos;ici et ajoutés dans la boutique d&apos;arrivée (le produit y est créé s&apos;il n&apos;existe pas).
+            </p>
+            <div className="space-y-1.5">
+              <Label htmlFor="transfer-to">Vers</Label>
+              <select
+                id="transfer-to"
+                value={transferTo}
+                onChange={(e) => setTransferTo(e.target.value)}
+                className="h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm text-ink"
+              >
+                {otherStores.map((st) => (
+                  <option key={st.id} value={st.id}>{st.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="transfer-qty">Quantité</Label>
+              <Input id="transfer-qty" type="number" inputMode="numeric" min="1" max={transferFor.stock} value={transferQty} onChange={(e) => setTransferQty(e.target.value)} placeholder={`1 à ${transferFor.stock}`} />
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" className="flex-1" onClick={() => setTransferFor(null)}>Annuler</Button>
+              <Button className="flex-1 gap-2 bg-sky-600 hover:bg-sky-700" onClick={submitTransfer} disabled={transferring}>
+                <ArrowLeftRight className="h-4 w-4" /> {transferring ? "Transfert…" : "Transférer"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal isOpen={historyOpen} onClose={() => setHistoryOpen(false)} title="Historique des transferts">
+        {transfers === null ? (
+          <p className="py-6 text-center text-sm text-gray-500">Chargement…</p>
+        ) : transfers.length === 0 ? (
+          <p className="py-6 text-center text-sm text-gray-500">Aucun transfert pour l&apos;instant. Utilisez le bouton <ArrowLeftRight className="inline h-3.5 w-3.5" /> d&apos;un produit pour en faire un.</p>
+        ) : (
+          <ul className="max-h-[60vh] divide-y divide-gray-100 overflow-y-auto">
+            {transfers.map((t) => (
+              <li key={t.id} className="py-2.5 text-sm">
+                <p className="font-medium text-ink">{t.quantity} × {t.product_name}</p>
+                <p className="text-xs text-gray-500">
+                  {storeName(t.from_store_id)} → {storeName(t.to_store_id)}, le {new Date(t.created_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Modal>
 
       <ConfirmModal
         isOpen={!!deleteTarget}

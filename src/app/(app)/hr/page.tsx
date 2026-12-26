@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { UserPlus, Trash2, Mail, Copy, Check, Store as StoreIcon, MessageCircle, X } from "lucide-react";
+import { UserPlus, Trash2, Mail, Copy, Check, Store as StoreIcon, MessageCircle, X, Pencil } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useOrg, friendlyError } from "@/lib/org-context";
 import { ROLE_LABELS } from "@/lib/plans";
@@ -52,6 +52,9 @@ export default function TeamPage() {
   const [removeTarget, setRemoveTarget] = useState<Member | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [justCreated, setJustCreated] = useState<Invite | null>(null);
+  // Modification en cours : un membre (user_id) ou une invitation (id), avec les valeurs choisies.
+  const [editing, setEditing] = useState<{ kind: "member" | "invite"; id: string; role: string; store: string } | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const multiStore = stores.length > 1;
   const storeName = (id: string | null) => (id ? stores.find((s) => s.id === id)?.name ?? "Boutique supprimée" : null);
@@ -126,12 +129,87 @@ export default function TeamPage() {
     load();
   };
 
-  const changeMember = async (m: Member, newRole: string, newStore: string | null) => {
-    const { error: err } = await supabase.rpc("org_update_member", { p_user: m.user_id, p_role: newRole, p_store: newStore });
-    if (err) return toast(friendlyError(err.message), "error");
-    toast("Accès mis à jour");
+  const startEdit = (kind: "member" | "invite", id: string, r: string, store: string | null) =>
+    setEditing({ kind, id, role: r, store: store ?? ALL_STORES });
+
+  const saveEdit = async () => {
+    if (!editing) return;
+    if (editing.role === "caissier" && multiStore && !editing.store) {
+      return toast("Choisissez la boutique dans laquelle ce caissier va encaisser.", "error");
+    }
+    const store = multiStore ? editing.store || null : editing.role === "caissier" ? stores[0]?.id ?? null : null;
+    setSaving(true);
+    let err: { message: string } | null = null;
+    if (editing.kind === "member") {
+      ({ error: err } = await supabase.rpc("org_update_member", { p_user: editing.id, p_role: editing.role, p_store: store }));
+    } else {
+      const inv = invites.find((i) => i.id === editing.id);
+      const res = await supabase.from("organization_invites").update({ role: editing.role, store_id: store }).eq("id", editing.id).select("id");
+      err = res.error;
+      // Base pas encore mise à jour (modification non autorisée) : on recrée l'invitation avec le même lien.
+      if (!err && (res.data ?? []).length === 0 && inv && org) {
+        const del = await supabase.from("organization_invites").delete().eq("id", inv.id);
+        err = del.error;
+        if (!err) {
+          const ins = await supabase
+            .from("organization_invites")
+            .insert({ organization_id: org.id, email: inv.email, role: editing.role, store_id: store, invited_by: userId, token: inv.token });
+          err = ins.error;
+        }
+      }
+    }
+    setSaving(false);
+    if (err) return toast(`Modification non enregistrée : ${friendlyError(err.message)}`, "error");
+    toast(editing.kind === "member" ? "Accès enregistré : il s'applique dès sa prochaine action" : "Invitation modifiée : le lien reste le même");
+    setEditing(null);
     load();
   };
+
+  /** Formulaire de modification (rôle + boutique) avec Enregistrer / Annuler. */
+  const editor = (label: string) =>
+    editing && (
+      <div className="mt-3 w-full space-y-3 rounded-xl border border-sky-200 bg-sky-50/50 p-3">
+        <div className={`grid gap-2 ${multiStore ? "sm:grid-cols-2" : ""}`}>
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-gray-600">Fonction</span>
+            <select
+              value={editing.role}
+              onChange={(e) => {
+                const r = e.target.value;
+                setEditing((ed) => ed && { ...ed, role: r, store: r === "caissier" && multiStore && !ed.store ? stores[0]?.id ?? "" : ed.store });
+              }}
+              className={selectClass}
+              aria-label={`Fonction de ${label}`}
+            >
+              {ASSIGNABLE.map((r) => (
+                <option key={r} value={r}>{ROLE_LABELS[r]}</option>
+              ))}
+            </select>
+          </label>
+          {multiStore && (
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-gray-600">Boutique</span>
+              <select value={editing.store} onChange={(e) => setEditing((ed) => ed && { ...ed, store: e.target.value })} className={selectClass} aria-label={`Boutique de ${label}`}>
+                {editing.role === "caissier" ? <option value={ALL_STORES} disabled>Choisir la boutique…</option> : <option value={ALL_STORES}>Toutes les boutiques</option>}
+                {stores.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+        <p className="text-xs text-gray-500">
+          {ROLE_HELP[editing.role]}
+          {multiStore && editing.store ? ` · Ne verra que la boutique ${storeName(editing.store)}.` : multiStore ? " · Voit toutes les boutiques." : ""}
+        </p>
+        <div className="flex gap-2">
+          <Button type="button" onClick={saveEdit} disabled={saving} className="h-10 flex-1 rounded-xl bg-sky-600 hover:bg-sky-700 sm:flex-none sm:px-5">
+            {saving ? "Enregistrement…" : "Enregistrer"}
+          </Button>
+          <button type="button" onClick={() => setEditing(null)} className="h-10 flex-1 rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-ink sm:flex-none">
+            Annuler
+          </button>
+        </div>
+      </div>
+    );
 
   const remove = async () => {
     if (!removeTarget) return;
@@ -180,43 +258,29 @@ export default function TeamPage() {
                 <p className="truncate font-semibold text-ink">
                   {m.full_name || m.email} {m.user_id === userId && <span className="text-xs font-normal text-gray-500">(vous)</span>}
                 </p>
-                <p className="truncate text-xs text-gray-500">
-                  {m.email}
-                  {!editable && m.store_id && storeName(m.store_id) ? ` · ${storeName(m.store_id)}` : ""}
+                <p className="truncate text-xs text-gray-500">{m.email}</p>
+                <p className="mt-1 flex flex-wrap gap-1.5">
+                  <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-semibold text-gray-700">{ROLE_LABELS[m.role] ?? m.role}</span>
+                  {multiStore && (
+                    <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-800">{storeName(m.store_id) ?? "Toutes les boutiques"}</span>
+                  )}
                 </p>
               </div>
-              {editable ? (
-                <div className="grid w-full grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-center gap-2 sm:flex sm:w-auto">
-                  <select
-                    value={m.role}
-                    onChange={(e) => changeMember(m, e.target.value, m.store_id)}
-                    className="h-9 min-w-0 rounded-lg border border-gray-200 bg-white px-2 text-sm"
-                    aria-label={`Rôle de ${m.email}`}
+              {editable && !(editing?.kind === "member" && editing.id === m.user_id) && (
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => startEdit("member", m.user_id, m.role, m.store_id)}
+                    className="flex h-9 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 text-xs font-semibold text-ink hover:bg-gray-50"
+                    aria-label={`Modifier les droits de ${m.email}`}
                   >
-                    {ASSIGNABLE.map((r) => (
-                      <option key={r} value={r}>{ROLE_LABELS[r]}</option>
-                    ))}
-                  </select>
-                  {multiStore ? (
-                    <select
-                      value={m.store_id ?? ALL_STORES}
-                      onChange={(e) => changeMember(m, m.role, e.target.value || null)}
-                      className="h-9 min-w-0 rounded-lg border border-gray-200 bg-white px-2 text-sm"
-                      aria-label={`Boutique de ${m.email}`}
-                    >
-                      <option value={ALL_STORES}>Toutes les boutiques</option>
-                      {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                    </select>
-                  ) : (
-                    <span />
-                  )}
+                    <Pencil className="h-3.5 w-3.5" /> Modifier
+                  </button>
                   <button onClick={() => setRemoveTarget(m)} className="rounded-lg p-2 text-red-500 hover:bg-red-50" aria-label={`Retirer ${m.email}`}>
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
-              ) : (
-                <span className="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">{ROLE_LABELS[m.role] ?? m.role}</span>
               )}
+              {editing?.kind === "member" && editing.id === m.user_id && editor(m.email)}
             </li>
           );
         })}
@@ -232,10 +296,20 @@ export default function TeamPage() {
                   En attente · {ROLE_LABELS[i.role]} · {storeName(i.store_id) ?? "Toutes les boutiques"}
                 </p>
               </div>
+              {!(editing?.kind === "invite" && editing.id === i.id) && (
+                <button
+                  onClick={() => startEdit("invite", i.id, i.role, i.store_id)}
+                  className="flex h-9 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 text-xs font-semibold text-ink hover:bg-gray-50"
+                  aria-label={`Modifier l'invitation de ${i.email}`}
+                >
+                  <Pencil className="h-3.5 w-3.5" /> Modifier
+                </button>
+              )}
               <button onClick={() => cancelInvite(i.id)} className="rounded-lg p-2 text-gray-400 hover:bg-red-50 hover:text-red-600" aria-label={`Annuler l'invitation de ${i.email}`}>
                 <X className="h-4 w-4" />
               </button>
             </div>
+            {editing?.kind === "invite" && editing.id === i.id && editor(i.email)}
             <div className="grid grid-cols-2 gap-2 sm:ml-[3.25rem] sm:flex">
               <button
                 type="button"

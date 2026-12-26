@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Download, Search } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { useOrg } from "@/lib/org-context";
+import { inStore } from "@/lib/store-scope";
 import { formatCurrency } from "@/lib/utils";
 import { PERIOD_OPTIONS, periodStart, downloadCsv, type Period } from "@/lib/period";
 
@@ -29,6 +31,7 @@ const ACCOUNTS = {
 };
 
 export default function AccountingPage() {
+  const { storeFilter } = useOrg();
   const [period, setPeriod] = useState<Period>("mois");
   const [entries, setEntries] = useState<Entry[]>([]);
   const [search, setSearch] = useState("");
@@ -39,9 +42,21 @@ export default function AccountingPage() {
     const fromDate = from.toISOString().slice(0, 10);
     setLoading(true);
     Promise.all([
-      supabase.from("sales").select("reference, total, payment_method, created_at").eq("status", "validée").gte("created_at", from.toISOString()).limit(5000),
-      supabase.from("invoices").select("reference, customer, amount, date").eq("status", "payée").gte("date", fromDate).limit(5000),
-      supabase.from("purchases").select("reference, supplier, amount, date").eq("status", "reçue").gte("date", fromDate).limit(5000),
+      inStore(storeFilter, (sid) => {
+        let q = supabase.from("sales").select("reference, total, payment_method, created_at").eq("status", "validée").gte("created_at", from.toISOString());
+        if (sid) q = q.eq("store_id", sid);
+        return q.limit(5000);
+      }),
+      inStore(storeFilter, (sid) => {
+        let q = supabase.from("invoices").select("reference, customer, amount, date").eq("status", "payée").gte("date", fromDate);
+        if (sid) q = q.eq("store_id", sid);
+        return q.limit(5000);
+      }),
+      inStore(storeFilter, (sid) => {
+        let q = supabase.from("purchases").select("reference, supplier, amount, date").eq("status", "reçue").gte("date", fromDate);
+        if (sid) q = q.eq("store_id", sid);
+        return q.limit(5000);
+      }),
     ]).then(([s, i, p]) => {
       const list: Entry[] = [];
       (s.data ?? []).forEach((r: any) => {
@@ -65,7 +80,7 @@ export default function AccountingPage() {
       setEntries(list);
       setLoading(false);
     });
-  }, [period]);
+  }, [period, storeFilter]);
 
   const visible = entries.filter((e) => !search || `${e.piece} ${e.label} ${e.account}`.toLowerCase().includes(search.toLowerCase()));
 

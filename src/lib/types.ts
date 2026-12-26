@@ -32,6 +32,8 @@ export interface Invoice {
   status: InvoiceStatus;
   /** Facture, Devis ou Bon de commande. */
   documentType?: string;
+  /** Nom de la boutique, affiché en vue « Toutes les boutiques ». */
+  storeName?: string;
   items: InvoiceItem[];
 }
 

@@ -11,7 +11,8 @@ import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { formatCurrency, formatDate, currencySymbol } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { useToast } from "@/components/ui/Toast";
-import { friendlyError } from "@/lib/org-context";
+import { friendlyError, useOrg } from "@/lib/org-context";
+import { inStore } from "@/lib/store-scope";
 
 interface Purchase {
   id: string;
@@ -30,18 +31,20 @@ export default function PurchasesPage() {
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const { storeFilter, currentStore } = useOrg();
 
   useEffect(() => {
     const fetchPurchases = async () => {
-      const { data, error } = await supabase
-        .from('purchases')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const { data, error } = await inStore(storeFilter, (sid) => {
+        let q = supabase.from('purchases').select('*').order('created_at', { ascending: false });
+        if (sid) q = q.eq('store_id', sid);
+        return q;
+      });
       if (!error && data) setPurchases(data);
       setLoading(false);
     };
     fetchPurchases();
-  }, []);
+  }, [storeFilter]);
   
   // Modals state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -92,7 +95,9 @@ export default function PurchasesPage() {
       amount: Number(form.amount),
       status: form.status,
     };
-    const { data, error } = await supabase.from('purchases').insert([newPurchase]).select().single();
+    // Rattaché à la boutique en cours (sans elle si la base n'a pas encore la colonne).
+    let { data, error } = await supabase.from('purchases').insert([{ ...newPurchase, ...(currentStore ? { store_id: currentStore.id } : {}) }]).select().single();
+    if (error?.message?.includes("store_id")) ({ data, error } = await supabase.from('purchases').insert([newPurchase]).select().single());
     if (error) {
       if (error.code === '23505') {
         toast("Erreur : Cette référence existe déjà. Veuillez éviter les doublons ou réessayer.", "error");

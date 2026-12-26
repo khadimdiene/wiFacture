@@ -48,7 +48,15 @@ export interface OrgContextValue {
   currency: string;
   usage: { stores: number; users: number; products: number; invoices_month: number };
   stores: Store[];
+  /** Boutique choisie ; null en vue « Toutes les boutiques ». */
   currentStore: Store | null;
+  /** Vue globale de toutes les boutiques (propriétaire / administrateurs non rattachés). */
+  allStores: boolean;
+  /** Le membre peut choisir la vue « Toutes les boutiques ». */
+  canViewAllStores: boolean;
+  /** Boutique à utiliser pour filtrer les listes : null = toutes. */
+  storeFilter: string | null;
+  /** Choisit une boutique, ou ALL_STORES pour la vue globale. */
   setCurrentStoreId: (id: string) => void;
   hasModule: (m: ModuleKey) => boolean;
   /** Le module est dans le forfait mais pas autorisé pour ce rôle. */
@@ -62,6 +70,8 @@ export interface OrgContextValue {
 const OrgContext = createContext<OrgContextValue | null>(null);
 
 const STORE_KEY = "wifacture.store";
+/** Valeur du sélecteur pour la vue globale. */
+export const ALL_STORES = "all";
 
 export function OrgProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -115,14 +125,17 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
     const list = forced && all.some((s) => s.id === forced) ? all.filter((s) => s.id === forced) : all;
     setStores(list);
 
-    // Boutique courante : celle imposée au caissier, sinon la dernière choisie.
+    // Boutique courante : celle imposée au membre rattaché, sinon la dernière choisie.
+    // Propriétaire / administrateur avec plusieurs boutiques : vue globale par défaut.
     const saved = typeof window !== "undefined" ? localStorage.getItem(STORE_KEY) : null;
-    const pick =
-      list.find((s) => s.id === forced) ??
-      list.find((s) => s.id === saved) ??
-      list[0] ??
-      null;
-    setStoreId(pick?.id ?? null);
+    const role = (context?.role as string) ?? "lecture";
+    const canAll = !forced && list.length > 1;
+    if (canAll && (saved === ALL_STORES || (!saved && (role === "owner" || role === "admin")))) {
+      setStoreId(ALL_STORES);
+    } else {
+      const pick = list.find((s) => s.id === forced) ?? list.find((s) => s.id === saved) ?? list[0] ?? null;
+      setStoreId(pick?.id ?? null);
+    }
     setError(null);
     setLoading(false);
   }, [router]);
@@ -145,7 +158,9 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
     const roleModules = ROLE_MODULES[role] ?? [];
     const roleAllows = (m: ModuleKey) => roleModules === "all" || roleModules.includes(m) || m === "settings";
     const inPlan = (m: ModuleKey) => (plan?.modules ?? []).includes(m) || MODULE_MIN_PLAN[m] === "gratuit";
-    const currentStore = stores.find((s) => s.id === storeId) ?? null;
+    const canViewAllStores = !ctx?.store_id && stores.length > 1;
+    const allStores = canViewAllStores && storeId === ALL_STORES;
+    const currentStore = allStores ? null : stores.find((s) => s.id === storeId) ?? stores[0] ?? null;
     return {
       loading,
       error,
@@ -161,8 +176,12 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
       usage: ctx?.usage ?? { stores: 0, users: 0, products: 0, invoices_month: 0 },
       stores,
       currentStore,
+      allStores,
+      canViewAllStores,
+      storeFilter: allStores ? null : currentStore?.id ?? null,
       setCurrentStoreId: (id: string) => {
-        if (ctx?.store_id && ctx.store_id !== id) return; // caissier rattaché à une boutique
+        if (ctx?.store_id && ctx.store_id !== id) return; // membre rattaché à une boutique
+        if (id === ALL_STORES && !canViewAllStores) return;
         setStoreId(id);
         localStorage.setItem(STORE_KEY, id);
       },

@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Select } from "@/components/ui/Select";
 import { DatePicker } from "@/components/ui/DatePicker";
-import { Plus, Trash2, Send, Eye, EyeOff, AlertTriangle, Printer, Palette } from "lucide-react";
+import { Plus, Trash2, Send, Eye, EyeOff, AlertTriangle, Printer, Palette, Save } from "lucide-react";
 import Link from "next/link";
 import { ProductNameField, type CatalogProduct } from "@/components/invoices/ProductNameField";
 import { ClientField, createClient, findClientByName, type ClientOption } from "@/components/clients/ClientField";
@@ -34,7 +34,10 @@ export interface InvoiceItem {
 export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
   const toast = useToast();
   const router = useRouter();
-  const { org, currentStore } = useOrg();
+  const { org, currentStore, stores, allStores } = useOrg();
+  // Boutique du document : celle de la facture modifiée, sinon la boutique en cours (au choix en vue « Toutes les boutiques »).
+  const [storeChoice, setStoreChoice] = useState<string>(initialData?.storeId || "");
+  const docStoreId: string | null = storeChoice || currentStore?.id || stores[0]?.id || null;
   const { company, ready: companyReady } = useCompanySettings(org?.id);
   const [products, setProducts] = useState<CatalogProduct[]>([]);
   
@@ -68,7 +71,7 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
   useEffect(() => {
     // « * » : inclut le prix de gros quand la base l'a (sans erreur sinon).
     let q = supabase.from("products").select("*").eq("is_active", true).order("name").limit(1000);
-    if (currentStore?.id) q = q.eq("store_id", currentStore.id);
+    if (docStoreId) q = q.eq("store_id", docStoreId);
     q.then(({ data }) => {
       const seen = new Set<string>();
       const list: CatalogProduct[] = [];
@@ -87,7 +90,7 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
       }
       setProducts(list);
     });
-  }, [currentStore?.id]);
+  }, [docStoreId]);
 
   useEffect(() => {
     if (clientId || clientQuery || dueDate || items.length > 0) setIsDirty(true);
@@ -205,11 +208,17 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
       status,
       date,
       due_date: dueDate || null,
-      items
+      items,
+      ...(docStoreId ? { store_id: docStoreId } : {}),
     };
+    // Base pas encore mise à jour (colonne store_id absente) : on enregistre sans la boutique.
+    const noStore = (e: { message?: string } | null) => !!e?.message?.includes("store_id");
+    const { store_id: _ignored, ...payloadWithoutStore } = invoicePayload as typeof invoicePayload & { store_id?: string };
+    void _ignored;
 
     if (initialData?.id) {
-      const { error } = await supabase.from("invoices").update(invoicePayload).eq("id", initialData.id);
+      let { error } = await supabase.from("invoices").update(invoicePayload).eq("id", initialData.id);
+      if (noStore(error)) ({ error } = await supabase.from("invoices").update(payloadWithoutStore).eq("id", initialData.id));
       if (error) {
         if (error.code === '23505') {
           toast("Erreur : Ce numéro de document existe déjà. Veuillez utiliser une référence unique pour éviter les doublons.", "error");
@@ -221,7 +230,8 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
         router.push(`/invoices/${initialData.id}`);
       }
     } else {
-      const { data, error } = await supabase.from("invoices").insert([invoicePayload]).select().single();
+      let { data, error } = await supabase.from("invoices").insert([invoicePayload]).select().single();
+      if (noStore(error)) ({ data, error } = await supabase.from("invoices").insert([payloadWithoutStore]).select().single());
       if (error) {
         if (error.code === '23505') {
           toast("Erreur : Ce numéro de document existe déjà. Veuillez utiliser une référence unique pour éviter les doublons.", "error");
@@ -255,6 +265,10 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
     const el = document.getElementById("invoice-preview-container")?.firstElementChild as HTMLElement | null;
     if (el) printHtml(el.outerHTML, "a4", documentFileName(company?.legal_name || org?.name || "", documentType, reference));
   };
+
+  // « Enregistrer » garde le statut d'un document déjà validé (payée, envoyée…) ; un nouveau document passe « Envoyée ».
+  const saveStatus: string = initialData?.status && initialData.status !== "brouillon" ? initialData.status : "envoyée";
+  const docLabel = documentType === "Facture" ? "la facture" : documentType === "Devis" ? "le devis" : "le bon de commande";
 
   const needsBranding = companyReady && !company?.logo_url && !company?.brand_color;
 
@@ -295,7 +309,7 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
       </div>
 
       {/* LEFT PANE: Form */}
-      <div className={`w-full lg:w-1/2 flex flex-col bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden ${showPreviewMobile ? 'hidden lg:flex' : 'flex'}`}>
+      <div className={`w-full lg:w-1/2 flex flex-col bg-white border border-gray-200 rounded-xl shadow-sm lg:overflow-hidden ${showPreviewMobile ? 'hidden lg:flex' : 'flex'}`}>
         
         {/* Title & Mobile Preview Toggle */}
         <div className="p-6 border-b border-gray-100">
@@ -313,6 +327,16 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
               <option value="Devis">Devis</option>
               <option value="Bon de commande">Bon de commande</option>
             </Select>
+            {(allStores || (initialData?.storeId && stores.length > 1)) && (
+              <>
+                <Label htmlFor="doc-store" className="ml-2 text-sm text-gray-500">Boutique</Label>
+                <Select id="doc-store" value={docStoreId ?? ""} onChange={(e) => setStoreChoice(e.target.value)} className="h-9 w-auto min-w-[10rem] text-sm">
+                  {stores.map((st) => (
+                    <option key={st.id} value={st.id}>{st.name}</option>
+                  ))}
+                </Select>
+              </>
+            )}
           </div>
           {needsBranding && (
             <Link
@@ -461,6 +485,18 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
             </div>
           </div>
         </div>
+
+        {/* Enregistrer : toujours visible (au-dessus du bouton Caisse sur téléphone). */}
+        <div className="sticky bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-20 mx-3 mb-3 flex items-center gap-2 rounded-2xl border border-gray-200 bg-white/95 p-2.5 shadow-lg backdrop-blur md:bottom-3 lg:static lg:m-0 lg:rounded-none lg:border-x-0 lg:border-b-0 lg:p-4 lg:shadow-none">
+          {!initialData?.id && (
+            <Button type="button" variant="outline" className="shrink-0" onClick={() => saveInvoice("brouillon")} disabled={isSaving}>
+              Brouillon
+            </Button>
+          )}
+          <Button type="button" className="flex-1 gap-2 bg-sky-600 hover:bg-sky-700" onClick={() => saveInvoice(saveStatus)} disabled={isSaving}>
+            <Save className="h-4 w-4" /> {isSaving ? "Enregistrement…" : `Enregistrer ${docLabel}`}
+          </Button>
+        </div>
       </div>
 
       {/* RIGHT PANE: Preview & Actions */}
@@ -475,7 +511,7 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
             <Button variant="outline" size="sm" className="h-8 text-xs font-medium" onClick={() => saveInvoice("brouillon")} disabled={isSaving}>
               Enregistrer Brouillon
             </Button>
-            <Button size="sm" className="h-8 text-xs bg-sky-600 hover:bg-sky-700 gap-1.5" onClick={() => saveInvoice("envoyée")} disabled={isSaving}>
+            <Button size="sm" className="h-8 text-xs bg-sky-600 hover:bg-sky-700 gap-1.5" onClick={() => saveInvoice(saveStatus)} disabled={isSaving}>
               <Send className="h-3.5 w-3.5" /> Envoyer {documentType}
             </Button>
           </div>

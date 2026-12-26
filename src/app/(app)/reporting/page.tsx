@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useOrg } from "@/lib/org-context";
+import { inStore } from "@/lib/store-scope";
 import { formatCurrency, currencySymbol } from "@/lib/utils";
 import { PERIOD_OPTIONS, periodStart, downloadCsv, type Period } from "@/lib/period";
 
@@ -19,7 +20,7 @@ interface SaleRow {
 interface InvoiceRow { amount: number; status: string; customer: string; date: string }
 
 export default function ReportingPage() {
-  const { stores } = useOrg();
+  const { stores, storeFilter } = useOrg();
   const [period, setPeriod] = useState<Period>("30j");
   const [sales, setSales] = useState<SaleRow[]>([]);
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
@@ -29,20 +30,26 @@ export default function ReportingPage() {
     const from = periodStart(period).toISOString();
     setLoading(true);
     Promise.all([
-      supabase
-        .from("sales")
-        .select("id, reference, total, payment_method, store_id, created_at, sale_items(name, quantity, total)")
-        .eq("status", "validée")
-        .gte("created_at", from)
-        .order("created_at", { ascending: false })
-        .limit(5000),
-      supabase.from("invoices").select("amount, status, customer, date").gte("date", from.slice(0, 10)).limit(5000),
+      inStore(storeFilter, (sid) => {
+        let q = supabase
+          .from("sales")
+          .select("id, reference, total, payment_method, store_id, created_at, sale_items(name, quantity, total)")
+          .eq("status", "validée")
+          .gte("created_at", from);
+        if (sid) q = q.eq("store_id", sid);
+        return q.order("created_at", { ascending: false }).limit(5000);
+      }),
+      inStore(storeFilter, (sid) => {
+        let q = supabase.from("invoices").select("amount, status, customer, date").gte("date", from.slice(0, 10));
+        if (sid) q = q.eq("store_id", sid);
+        return q.limit(5000);
+      }),
     ]).then(([s, i]) => {
       setSales(((s.data ?? []) as SaleRow[]).map((r) => ({ ...r, total: Number(r.total) })));
       setInvoices(((i.data ?? []) as InvoiceRow[]).map((r) => ({ ...r, amount: Number(r.amount) })));
       setLoading(false);
     });
-  }, [period]);
+  }, [period, storeFilter]);
 
   const posTotal = sales.reduce((s, r) => s + r.total, 0);
   const paidInvoices = invoices.filter((i) => i.status === "payée");

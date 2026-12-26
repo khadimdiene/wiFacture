@@ -48,6 +48,12 @@ export function InvoiceTable({ invoices: initialInvoices }: InvoiceTableProps) {
   const [pdfJob, setPdfJob] = useState<{ inv: Invoice; client: Client | null } | null>(null);
   const pdfRef = useRef<HTMLDivElement>(null);
   const [invoices, setInvoices] = useState(initialInvoices);
+  // Nouvelle liste reçue (ex. changement de boutique) : elle remplace la copie locale.
+  const [sourceList, setSourceList] = useState(initialInvoices);
+  if (sourceList !== initialInvoices) {
+    setSourceList(initialInvoices);
+    setInvoices(initialInvoices);
+  }
   const [tab, setTab] = useState<Tab>("Toutes");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>("recent");
@@ -228,7 +234,7 @@ export function InvoiceTable({ invoices: initialInvoices }: InvoiceTableProps) {
                       <p className="shrink-0 whitespace-nowrap font-display font-bold text-ink">{formatCurrency(Number(inv.amount))}</p>
                     </div>
                     <div className="mt-1 flex items-center justify-between gap-2">
-                      <p className="truncate text-xs text-gray-500">{inv.reference} · {formatDate(inv.date)}</p>
+                      <p className="truncate text-xs text-gray-500">{inv.reference} · {formatDate(inv.date)}{inv.storeName ? ` · ${inv.storeName}` : ""}</p>
                       <StatusBadge status={inv.status} className="shrink-0 rounded-full" />
                     </div>
                   </div>
@@ -274,7 +280,10 @@ export function InvoiceTable({ invoices: initialInvoices }: InvoiceTableProps) {
                     <td className="px-5 py-3 font-semibold text-ink">
                       <Link href={`/invoices/${inv.id}`} className="hover:underline">{inv.reference}</Link>
                     </td>
-                    <td className="px-4 py-3 font-medium text-ink">{inv.customer}</td>
+                    <td className="px-4 py-3 font-medium text-ink">
+                      {inv.customer}
+                      {inv.storeName && <span className="ml-2 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">{inv.storeName}</span>}
+                    </td>
                     <td className="px-4 py-3 text-gray-500">{inv.salesman || "—"}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-right font-bold text-ink">{formatCurrency(Number(inv.amount))}</td>
                     <td className="px-4 py-3 text-gray-500">{formatDate(inv.date)}</td>

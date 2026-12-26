@@ -9,7 +9,8 @@ import { Modal } from "@/components/ui/Modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { supabase } from "@/lib/supabase";
 import { useToast } from "@/components/ui/Toast";
-import { friendlyError } from "@/lib/org-context";
+import { friendlyError, useOrg } from "@/lib/org-context";
+import { inStore } from "@/lib/store-scope";
 
 interface Order {
   id: string;
@@ -26,14 +27,16 @@ export default function OrdersPage() {
   const [orders, setOrders] = useState<Order[]>(initialOrders);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const { storeFilter, currentStore } = useOrg();
   const toast = useToast();
 
   useEffect(() => {
     const fetchOrders = async () => {
-      const { data, error } = await supabase
-        .from('orders')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const { data, error } = await inStore(storeFilter, (sid) => {
+        let q = supabase.from('orders').select('*').order('created_at', { ascending: false });
+        if (sid) q = q.eq('store_id', sid);
+        return q;
+      });
       if (error) toast(`Chargement des commandes impossible : ${friendlyError(error.message)}`, "error");
       if (!error && data) {
         setOrders(data.map((o: any) => ({
@@ -48,7 +51,7 @@ export default function OrdersPage() {
       setLoading(false);
     };
     fetchOrders();
-  }, []);
+  }, [storeFilter]);
 
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [viewOrder, setViewOrder] = useState<Order | null>(null);
@@ -87,7 +90,9 @@ export default function OrdersPage() {
       date: new Date().toISOString().split('T')[0],
       status: 'En cours' as const,
     };
-    const { data, error } = await supabase.from('orders').insert([newOrder]).select().single();
+    // Rattaché à la boutique en cours (sans elle si la base n'a pas encore la colonne).
+    let { data, error } = await supabase.from('orders').insert([{ ...newOrder, ...(currentStore ? { store_id: currentStore.id } : {}) }]).select().single();
+    if (error?.message?.includes("store_id")) ({ data, error } = await supabase.from('orders').insert([newOrder]).select().single());
     if (error || !data) {
       toast(`Commande non enregistrée : ${friendlyError(error?.message)}`, "error");
       return;

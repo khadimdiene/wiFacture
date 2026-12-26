@@ -9,7 +9,8 @@ import { Modal } from "@/components/ui/Modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { supabase } from "@/lib/supabase";
 import { useToast } from "@/components/ui/Toast";
-import { friendlyError } from "@/lib/org-context";
+import { friendlyError, useOrg } from "@/lib/org-context";
+import { inStore } from "@/lib/store-scope";
 import { ClientField, createClient, findClientByName, type ClientOption } from "@/components/clients/ClientField";
 
 interface Quote {
@@ -27,14 +28,16 @@ export default function QuotesPage() {
   const [quotes, setQuotes] = useState<Quote[]>(initialQuotes);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const { storeFilter, currentStore } = useOrg();
   const toast = useToast();
 
   useEffect(() => {
     const fetchQuotes = async () => {
-      const { data, error } = await supabase
-        .from('quotes')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const { data, error } = await inStore(storeFilter, (sid) => {
+        let q = supabase.from('quotes').select('*').order('created_at', { ascending: false });
+        if (sid) q = q.eq('store_id', sid);
+        return q;
+      });
       if (error) toast(`Chargement des devis impossible : ${friendlyError(error.message)}`, "error");
       if (!error && data) {
         setQuotes(data.map((q: any) => ({
@@ -49,7 +52,7 @@ export default function QuotesPage() {
       setLoading(false);
     };
     fetchQuotes();
-  }, []);
+  }, [storeFilter]);
 
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [viewQuote, setViewQuote] = useState<Quote | null>(null);
@@ -106,7 +109,9 @@ export default function QuotesPage() {
       date: new Date().toISOString().split('T')[0],
       status: 'En attente' as const,
     };
-    const { data, error } = await supabase.from('quotes').insert([newQuote]).select().single();
+    // Rattaché à la boutique en cours (sans elle si la base n'a pas encore la colonne).
+    let { data, error } = await supabase.from('quotes').insert([{ ...newQuote, ...(currentStore ? { store_id: currentStore.id } : {}) }]).select().single();
+    if (error?.message?.includes("store_id")) ({ data, error } = await supabase.from('quotes').insert([newQuote]).select().single());
     if (error || !data) {
       toast(`Devis non enregistré : ${friendlyError(error?.message)}`, "error");
       return;

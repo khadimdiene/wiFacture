@@ -146,6 +146,8 @@ html,
 body {
   max-width: 100%;
   overflow-x: hidden;
+  /* clip (et non hidden) : ne crée pas de zone de défilement, les barres « collantes » (sticky) restent à l'écran. */
+  overflow-x: clip;
 }
 
 /* Champs : 16px minimum sur mobile pour éviter le zoom automatique d'iOS */

@@ -7,17 +7,21 @@ import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { InvoiceTable } from "@/components/invoices/InvoiceTable";
 import { supabase } from "@/lib/supabase";
 import { Invoice } from "@/lib/types";
+import { useOrg } from "@/lib/org-context";
+import { inStore } from "@/lib/store-scope";
 
 export default function InvoicesPage() {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [loading, setLoading] = useState(true);
+  const { storeFilter, stores, allStores } = useOrg();
 
   useEffect(() => {
     const fetchInvoices = async () => {
-      const { data, error } = await supabase
-        .from("invoices")
-        .select("*")
-        .order("created_at", { ascending: false });
+      const { data, error } = await inStore(storeFilter, (sid) => {
+        let q = supabase.from("invoices").select("*").order("created_at", { ascending: false });
+        if (sid) q = q.eq("store_id", sid);
+        return q;
+      });
 
       if (!error && data) {
         setInvoices(
@@ -36,13 +40,14 @@ export default function InvoicesPage() {
             invoiceNumber: inv.invoice_number ?? null,
             items: Array.isArray(inv.items) ? inv.items : [],
             documentType: inv.document_type || "Facture",
+            storeName: allStores ? stores.find((st) => st.id === inv.store_id)?.name : undefined,
           }))
         );
       }
       setLoading(false);
     };
     fetchInvoices();
-  }, []);
+  }, [storeFilter, stores, allStores]);
 
   return (
     <div className="mx-auto max-w-7xl space-y-4">

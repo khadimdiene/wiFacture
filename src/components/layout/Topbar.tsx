@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Store as StoreIcon, Building2, ChevronDown, ArrowLeft } from "lucide-react";
 import { Logo } from "@/components/ui/Logo";
-import { useOrg } from "@/lib/org-context";
+import { useOrg, ALL_STORES } from "@/lib/org-context";
 import { titleForPath } from "./nav";
 import { PlanBadge } from "./PlanBadge";
 import { NotificationBell } from "./NotificationBell";
@@ -14,7 +14,7 @@ import { useT } from "@/lib/i18n";
 
 /** Sélecteur de boutique : visible dès qu'il y a plus d'une boutique. */
 export function StoreSwitcher({ compact = false }: { compact?: boolean }) {
-  const { stores, currentStore, setCurrentStoreId } = useOrg();
+  const { stores, currentStore, allStores, canViewAllStores, setCurrentStoreId } = useOrg();
   const { t } = useT();
   if (stores.length <= 1) return null;
   return (
@@ -22,10 +22,11 @@ export function StoreSwitcher({ compact = false }: { compact?: boolean }) {
       <span className="sr-only">{t("common.activeStore")}</span>
       <StoreIcon className="pointer-events-none absolute left-2.5 h-4 w-4 text-sky-600" />
       <select
-        value={currentStore?.id ?? ""}
+        value={allStores ? ALL_STORES : currentStore?.id ?? ""}
         onChange={(e) => setCurrentStoreId(e.target.value)}
         className={`h-9 appearance-none truncate rounded-lg border border-gray-200 bg-white pl-8 pr-7 text-sm font-medium text-ink focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-200 ${compact ? "max-w-[9.5rem]" : "max-w-[14rem]"}`}
       >
+        {canViewAllStores && <option value={ALL_STORES}>Toutes les boutiques</option>}
         {stores.map((s) => (
           <option key={s.id} value={s.id}>
             {s.name}

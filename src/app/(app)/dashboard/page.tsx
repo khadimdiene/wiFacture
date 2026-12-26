@@ -5,6 +5,7 @@ import Link from "next/link";
 import { MonitorSmartphone, FilePlus2, PackagePlus, AlertTriangle } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useOrg } from "@/lib/org-context";
+import { inStore } from "@/lib/store-scope";
 import { formatCurrency } from "@/lib/utils";
 
 type Period = "7j" | "30j" | "annee" | "tout";
@@ -30,7 +31,7 @@ function since(period: Period): Date | null {
 }
 
 export default function DashboardPage() {
-  const { org, fullName, stores, hasModule } = useOrg();
+  const { org, fullName, stores, hasModule, storeFilter } = useOrg();
   const [period, setPeriod] = useState<Period>("30j");
   const [sales, setSales] = useState<SaleRow[]>([]);
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
@@ -45,18 +46,24 @@ export default function DashboardPage() {
       salesQ = salesQ.gte("created_at", from.toISOString());
       invQ = invQ.gte("created_at", from.toISOString());
     }
+    // Boutique choisie : ses chiffres seulement ; vue « Toutes les boutiques » : tout.
+    let prodQ = supabase.from("products").select("id, name, stock, min_stock, store_id").eq("track_stock", true);
+    if (storeFilter) {
+      salesQ = salesQ.eq("store_id", storeFilter);
+      prodQ = prodQ.eq("store_id", storeFilter);
+    }
     setLoading(true);
     Promise.all([
       salesQ.limit(5000),
-      invQ.limit(2000),
-      supabase.from("products").select("id, name, stock, min_stock, store_id").eq("track_stock", true).order("stock").limit(200),
+      inStore(storeFilter, (sid) => (sid ? invQ.eq("store_id", sid) : invQ).limit(2000)),
+      prodQ.order("stock").limit(200),
     ]).then(([s, i, p]) => {
       setSales(((s.data ?? []) as SaleRow[]).map((r) => ({ ...r, total: Number(r.total) })));
       setInvoices(((i.data ?? []) as InvoiceRow[]).map((r) => ({ ...r, amount: Number(r.amount) })));
       setLowStock(((p.data ?? []) as LowStock[]).filter((x) => x.stock <= x.min_stock).slice(0, 6));
       setLoading(false);
     });
-  }, [period]);
+  }, [period, storeFilter]);
 
   const today = new Date().toDateString();
   const posTotal = sales.reduce((s, r) => s + r.total, 0);

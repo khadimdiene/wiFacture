@@ -38,6 +38,8 @@ export default function EditInvoicePage() {
         dueDate: data.due_date ?? data.date,
         invoiceNumber: data.invoice_number ?? null,
         items: Array.isArray(data.items) ? data.items : [],
+        documentType: data.document_type ?? "Facture",
+        storeId: data.store_id ?? "",
       };
 
       setInvoice(formattedInvoice);
