@@ -1,9 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Invoice, InvoiceStatus } from "@/lib/types";
+import type { Client, Invoice, InvoiceStatus } from "@/lib/types";
+import { InvoicePreview } from "@/components/invoices/InvoicePreview";
+import { useCompanySettings } from "@/lib/company";
+import { documentFileName, elementToPdf } from "@/lib/pdf";
+import { downloadBlob } from "@/lib/share";
 import { formatCurrency, formatDate, currencySymbol } from "@/lib/utils";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Download, Search, FileText, MoreVertical, Eye, Edit2, Trash2, CheckCircle, Clock, Send, X, ChevronRight, Ban } from "lucide-react";
@@ -38,7 +42,11 @@ function inTab(i: Invoice, tab: Tab) {
 export function InvoiceTable({ invoices: initialInvoices }: InvoiceTableProps) {
   const toast = useToast();
   const router = useRouter();
-  const { canWrite } = useOrg();
+  const { canWrite, org } = useOrg();
+  const { company, ready: companyReady } = useCompanySettings(org?.id);
+  // PDF fabriqué sans ouvrir la facture : elle est dessinée hors de l'écran puis capturée.
+  const [pdfJob, setPdfJob] = useState<{ inv: Invoice; client: Client | null } | null>(null);
+  const pdfRef = useRef<HTMLDivElement>(null);
   const [invoices, setInvoices] = useState(initialInvoices);
   const [tab, setTab] = useState<Tab>("Toutes");
   const [search, setSearch] = useState("");
@@ -59,6 +67,41 @@ export function InvoiceTable({ invoices: initialInvoices }: InvoiceTableProps) {
       : a.customer.localeCompare(b.customer, "fr"),
     );
   }, [invoices, tab, q, sort]);
+
+  const downloadPdf = async (inv: Invoice) => {
+    if (pdfJob) return;
+    let client: Client | null = null;
+    if (inv.clientId) {
+      const { data } = await supabase.from("clients").select("id, name, email, phone, address").eq("id", inv.clientId).maybeSingle();
+      client = (data as Client | null) ?? null;
+    }
+    setPdfJob({ inv, client });
+  };
+
+  useEffect(() => {
+    if (!pdfJob || !companyReady) return;
+    let alive = true;
+    (async () => {
+      // Laisse la facture s'afficher (logo, couleur) avant la capture.
+      await new Promise((r) => setTimeout(r, 450));
+      const el = pdfRef.current?.firstElementChild as HTMLElement | null;
+      try {
+        if (!el) throw new Error("aperçu absent");
+        const blob = await elementToPdf(el);
+        const docType = pdfJob.inv.documentType || "Facture";
+        downloadBlob(blob, `${documentFileName(company?.legal_name || org?.name || "", docType, pdfJob.inv.reference)}.pdf`);
+        if (alive) toast(`PDF de ${pdfJob.inv.reference} téléchargé`);
+      } catch (err) {
+        console.error("PDF", err);
+        if (alive) toast("Le PDF n'a pas pu être créé. Ouvrez la facture puis « Imprimer ».", "error");
+      } finally {
+        if (alive) setPdfJob(null);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [pdfJob, companyReady, company?.legal_name, org?.name, toast]);
 
   const tabs: { key: Tab; count: number }[] = [
     { key: "Toutes", count: invoices.length },
@@ -176,7 +219,8 @@ export function InvoiceTable({ invoices: initialInvoices }: InvoiceTableProps) {
           {/* Téléphone : une ligne par facture */}
           <ul className="divide-y divide-gray-100 overflow-hidden rounded-2xl border border-gray-200 bg-white md:hidden">
             {filtered.map((inv) => (
-              <li key={inv.id} className="flex items-center">
+              <li key={inv.id}>
+               <div className="flex items-center">
                 <Link href={`/invoices/${inv.id}`} className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 pr-1 active:bg-gray-50">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline justify-between gap-2">
@@ -196,6 +240,16 @@ export function InvoiceTable({ invoices: initialInvoices }: InvoiceTableProps) {
                 >
                   <MoreVertical className="h-5 w-5" />
                 </button>
+               </div>
+               <div className="flex gap-2 px-4 pb-3">
+                <RowBtn onClick={() => downloadPdf(inv)} icon={Download} busy={pdfJob?.inv.id === inv.id} disabled={!!pdfJob}>PDF</RowBtn>
+                {canWrite && (
+                  <>
+                    <RowBtn onClick={() => router.push(`/invoices/${inv.id}/edit`)} icon={Edit2}>Modifier</RowBtn>
+                    <RowBtn onClick={() => setDeleteTarget(inv)} icon={Trash2} danger>Supprimer</RowBtn>
+                  </>
+                )}
+               </div>
               </li>
             ))}
           </ul>
@@ -230,10 +284,24 @@ export function InvoiceTable({ invoices: initialInvoices }: InvoiceTableProps) {
                         <Link href={`/invoices/${inv.id}`} className="rounded-lg p-2 text-gray-400 hover:bg-sky-50 hover:text-sky-700" aria-label="Voir">
                           <Eye className="h-4 w-4" />
                         </Link>
+                        <button
+                          onClick={() => downloadPdf(inv)}
+                          disabled={!!pdfJob}
+                          className="rounded-lg p-2 text-gray-400 hover:bg-sky-50 hover:text-sky-700 disabled:opacity-50"
+                          aria-label={`Télécharger le PDF de ${inv.reference}`}
+                          title="Télécharger le PDF"
+                        >
+                          {pdfJob?.inv.id === inv.id ? <span className="block h-4 w-4 animate-spin rounded-full border-2 border-sky-600 border-t-transparent" /> : <Download className="h-4 w-4" />}
+                        </button>
                         {canWrite && (
-                          <Link href={`/invoices/${inv.id}/edit`} className="rounded-lg p-2 text-gray-400 hover:bg-amber-50 hover:text-amber-700" aria-label="Modifier">
-                            <Edit2 className="h-4 w-4" />
-                          </Link>
+                          <>
+                            <Link href={`/invoices/${inv.id}/edit`} className="rounded-lg p-2 text-gray-400 hover:bg-amber-50 hover:text-amber-700" aria-label={`Modifier ${inv.reference}`} title="Modifier">
+                              <Edit2 className="h-4 w-4" />
+                            </Link>
+                            <button onClick={() => setDeleteTarget(inv)} className="rounded-lg p-2 text-gray-400 hover:bg-red-50 hover:text-red-600" aria-label={`Supprimer ${inv.reference}`} title="Supprimer">
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </>
                         )}
                         <button onClick={() => setActionTarget(inv)} className="rounded-lg p-2 text-gray-400 hover:bg-gray-100 hover:text-ink" aria-label="Plus d'actions">
                           <MoreVertical className="h-4 w-4" />
@@ -292,7 +360,28 @@ export function InvoiceTable({ invoices: initialInvoices }: InvoiceTableProps) {
         onConfirm={confirmDelete}
         onCancel={() => setDeleteTarget(null)}
       />
+
+      {pdfJob && (
+        <div ref={pdfRef} aria-hidden="true" className="pointer-events-none fixed top-0" style={{ left: -10000, width: 794 }}>
+          <InvoicePreview invoice={pdfJob.inv} client={pdfJob.client} />
+        </div>
+      )}
     </div>
+  );
+}
+
+function RowBtn({ onClick, icon: Icon, children, danger, busy, disabled }: { onClick: () => void; icon: typeof Eye; children: React.ReactNode; danger?: boolean; busy?: boolean; disabled?: boolean }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={`flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold disabled:opacity-50 ${
+        danger ? "border-red-100 text-red-600 active:bg-red-50" : "border-gray-200 text-ink active:bg-gray-50"
+      }`}
+    >
+      {busy ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-sky-600 border-t-transparent" /> : <Icon className="h-3.5 w-3.5" />}
+      {busy ? "Création…" : children}
+    </button>
   );
 }
 

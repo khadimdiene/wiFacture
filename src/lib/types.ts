@@ -30,6 +30,8 @@ export interface Invoice {
   dueDate: string;
   invoiceNumber: string | null;
   status: InvoiceStatus;
+  /** Facture, Devis ou Bon de commande. */
+  documentType?: string;
   items: InvoiceItem[];
 }
 

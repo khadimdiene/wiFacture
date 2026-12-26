@@ -35,6 +35,7 @@ export default function InvoicesPage() {
             dueDate: inv.due_date ?? inv.date,
             invoiceNumber: inv.invoice_number ?? null,
             items: Array.isArray(inv.items) ? inv.items : [],
+            documentType: inv.document_type || "Facture",
           }))
         );
       }
