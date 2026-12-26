@@ -79,8 +79,8 @@ export function UpdateNotifier() {
               </span>
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold text-sky-700">{t("update.done")}</p>
-                <p className="mt-0.5 font-display font-bold text-ink">{lang === "en" && release.en ? release.en.title : release.title}</p>
-                <p className="mt-1 text-sm text-gray-600">{lang === "en" && release.en ? release.en.body : release.body}</p>
+                <p className="mt-0.5 font-display font-bold text-ink">{lang !== "fr" && release.en ? release.en.title : release.title}</p>
+                <p className="mt-1 text-sm text-gray-600">{lang !== "fr" && release.en ? release.en.body : release.body}</p>
               </div>
               <button onClick={closeRelease} className="-m-1 rounded-full p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600" aria-label={t("common.close")}>
                 <X className="h-4 w-4" />

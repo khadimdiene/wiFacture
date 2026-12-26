@@ -17,7 +17,7 @@ const PERIODS: { id: Period; label: string }[] = [
 ];
 
 interface SaleRow { total: number; created_at: string; store_id: string | null; payment_method: string }
-interface InvoiceRow { id: string; reference: string; customer: string; amount: number; status: string; date: string; due_date: string | null; created_at: string }
+interface InvoiceRow { id: string; reference: string; customer: string; amount: number; status: string; date: string; due_date: string | null; created_at: string; document_type?: string | null }
 interface LowStock { id: string; name: string; stock: number; min_stock: number; store_id: string }
 
 function since(period: Period): Date | null {
@@ -41,11 +41,17 @@ export default function DashboardPage() {
   useEffect(() => {
     const from = since(period);
     let salesQ = supabase.from("sales").select("total, created_at, store_id, payment_method").eq("status", "validée");
-    let invQ = supabase.from("invoices").select("id, reference, customer, amount, status, date, due_date, created_at").order("created_at", { ascending: false });
-    if (from) {
-      salesQ = salesQ.gte("created_at", from.toISOString());
-      invQ = invQ.gte("created_at", from.toISOString());
-    }
+    if (from) salesQ = salesQ.gte("created_at", from.toISOString());
+    // Requête reconstruite à chaque essai : si le filtre boutique échoue (base pas encore à jour), on relance sans lui.
+    const invoicesQuery = (sid: string | null) => {
+      let q = supabase
+        .from("invoices")
+        .select("id, reference, customer, amount, status, date, due_date, created_at, document_type")
+        .order("created_at", { ascending: false });
+      if (from) q = q.gte("created_at", from.toISOString());
+      if (sid) q = q.eq("store_id", sid);
+      return q.limit(2000);
+    };
     // Boutique choisie : ses chiffres seulement ; vue « Toutes les boutiques » : tout.
     let prodQ = supabase.from("products").select("id, name, stock, min_stock, store_id").eq("track_stock", true);
     if (storeFilter) {
@@ -55,11 +61,16 @@ export default function DashboardPage() {
     setLoading(true);
     Promise.all([
       salesQ.limit(5000),
-      inStore(storeFilter, (sid) => (sid ? invQ.eq("store_id", sid) : invQ).limit(2000)),
+      inStore(storeFilter, invoicesQuery),
       prodQ.order("stock").limit(200),
     ]).then(([s, i, p]) => {
       setSales(((s.data ?? []) as SaleRow[]).map((r) => ({ ...r, total: Number(r.total) })));
-      setInvoices(((i.data ?? []) as InvoiceRow[]).map((r) => ({ ...r, amount: Number(r.amount) })));
+      // Seules les factures comptent (pas les devis ni bons de commande), et pas les factures annulées.
+      setInvoices(
+        ((i.data ?? []) as InvoiceRow[])
+          .filter((r) => (r.document_type ?? "Facture") === "Facture" && r.status !== "annulée")
+          .map((r) => ({ ...r, amount: Number(r.amount) })),
+      );
       setLowStock(((p.data ?? []) as LowStock[]).filter((x) => x.stock <= x.min_stock).slice(0, 6));
       setLoading(false);
     });
@@ -116,6 +127,9 @@ export default function DashboardPage() {
             <p className="mt-2 text-sm text-sky-200">
               Caisse {formatCurrency(posTotal)} · Factures payées {formatCurrency(sum(paid))}
             </p>
+            <p className="mt-0.5 text-sm text-sky-200">
+              Facturé {formatCurrency(sum(invoices))} ({invoices.length} facture{invoices.length > 1 ? "s" : ""}){sum(invoices) - sum(paid) > 0 ? ` · reste à encaisser ${formatCurrency(sum(invoices) - sum(paid))}` : ""}
+            </p>
           </div>
           <div className="rounded-2xl bg-sky-800/70 px-4 py-3">
             <p className="text-xs text-sky-300">Aujourd'hui en caisse</p>
@@ -139,7 +153,8 @@ export default function DashboardPage() {
             <h3 className="font-display text-lg font-bold text-ink">Factures</h3>
             <Link href="/invoices" className="text-sm font-medium text-sky-700">Tout voir</Link>
           </div>
-          <div className="mt-3 grid grid-cols-3 gap-2">
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <InvoiceStat label="Facturé" count={invoices.length} amount={sum(invoices)} dot="bg-sky-600" />
             <InvoiceStat label="Payées" count={paid.length} amount={sum(paid)} dot="bg-cash" />
             <InvoiceStat label="En attente" count={pending.length} amount={sum(pending)} dot="bg-wax" />
             <InvoiceStat label="En retard" count={overdue.length} amount={sum(overdue)} dot="bg-red-500" />

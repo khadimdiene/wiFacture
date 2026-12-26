@@ -380,4 +380,5 @@ const en: Record<MessageKey, string> = {
   "auth.err.mail": "We could not send your confirmation email. Try again in a minute or message us on WhatsApp.",
 };
 
-export const MESSAGES: Record<"fr" | "en", Record<MessageKey, string>> = { fr, en };
+export type Messages = Record<MessageKey, string>;
+export const MESSAGES: { fr: Messages; en: Messages } = { fr, en };

@@ -152,7 +152,7 @@ export function isCurrency(code: string | null | undefined): code is string {
 
 // ── Devise et langue actives (réglées au chargement de l'espace) ──
 let activeCurrency = "XOF";
-let activeLocale: "fr" | "en" = "fr";
+let activeLocale = "fr";
 
 export function setActiveCurrency(code: string | null | undefined) {
   activeCurrency = isCurrency(code) ? code : "XOF";
@@ -160,8 +160,9 @@ export function setActiveCurrency(code: string | null | undefined) {
 export function getActiveCurrency() {
   return activeCurrency;
 }
-export function setActiveLocale(lang: "fr" | "en") {
-  activeLocale = lang;
+export function setActiveLocale(lang: string) {
+  // Anglais : format anglais ; autres langues : format français (garde « F CFA »).
+  activeLocale = lang === "en" ? "en" : "fr";
 }
 
 const cache = new Map<string, Intl.NumberFormat>();
