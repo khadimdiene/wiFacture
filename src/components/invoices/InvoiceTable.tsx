@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { Invoice, InvoiceStatus } from "@/lib/types";
 import { formatCurrency, formatDate, currencySymbol } from "@/lib/utils";
 import { StatusBadge } from "@/components/ui/StatusBadge";
-import { Download, Search, FileText, MoreVertical, Eye, Edit2, Trash2, CheckCircle, Clock, Send, X, ChevronRight } from "lucide-react";
+import { Download, Search, FileText, MoreVertical, Eye, Edit2, Trash2, CheckCircle, Clock, Send, X, ChevronRight, Ban } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { supabase } from "@/lib/supabase";
 import { useOrg, friendlyError } from "@/lib/org-context";
@@ -24,6 +24,7 @@ const STATUS_LABEL: Record<InvoiceStatus, string> = {
   envoyée: "Envoyée",
   payée: "Payée",
   "en retard": "En retard",
+  annulée: "Annulée",
 };
 
 function inTab(i: Invoice, tab: Tab) {
@@ -73,7 +74,11 @@ export function InvoiceTable({ invoices: initialInvoices }: InvoiceTableProps) {
     const { error } = await supabase.from("invoices").update({ status }).eq("id", inv.id);
     if (error) return toast(`Statut non modifié : ${friendlyError(error.message)}`, "error");
     setInvoices((list) => list.map((i) => (i.id === inv.id ? { ...i, status } : i)));
-    toast(`Facture ${inv.reference} : ${STATUS_LABEL[status].toLowerCase()}`);
+    toast(
+      status === "annulée"
+        ? `Facture ${inv.reference} annulée : articles remis en stock`
+        : `Facture ${inv.reference} : ${STATUS_LABEL[status].toLowerCase()}`,
+    );
   };
 
   const confirmDelete = async () => {
@@ -266,7 +271,8 @@ export function InvoiceTable({ invoices: initialInvoices }: InvoiceTableProps) {
                   {actionTarget.status !== "envoyée" && <SheetAction icon={Send} label="Marquer envoyée" onClick={() => changeStatus(actionTarget, "envoyée")} />}
                   {actionTarget.status !== "payée" && <SheetAction icon={CheckCircle} label="Marquer payée" tone="text-green-700" onClick={() => changeStatus(actionTarget, "payée")} />}
                   {actionTarget.status !== "en retard" && <SheetAction icon={Clock} label="Marquer en retard" tone="text-amber-700" onClick={() => changeStatus(actionTarget, "en retard")} />}
-                  {actionTarget.status !== "brouillon" && <SheetAction icon={FileText} label="Remettre en brouillon" onClick={() => changeStatus(actionTarget, "brouillon")} />}
+                  {actionTarget.status !== "brouillon" && <SheetAction icon={FileText} label={actionTarget.status === "annulée" ? "Réactiver (brouillon)" : "Remettre en brouillon"} onClick={() => changeStatus(actionTarget, "brouillon")} />}
+                  {actionTarget.status !== "annulée" && <SheetAction icon={Ban} label="Annuler la facture (articles remis en stock)" tone="text-red-600" onClick={() => changeStatus(actionTarget, "annulée")} />}
                   <div className="my-1 h-px bg-gray-100" />
                   <SheetAction icon={Trash2} label="Supprimer" tone="text-red-600" onClick={() => { setDeleteTarget(actionTarget); setActionTarget(null); }} />
                 </>
@@ -279,7 +285,7 @@ export function InvoiceTable({ invoices: initialInvoices }: InvoiceTableProps) {
       <ConfirmModal
         isOpen={!!deleteTarget}
         title="Supprimer la facture ?"
-        message={`La facture ${deleteTarget?.reference} sera supprimée définitivement.`}
+        message={`La facture ${deleteTarget?.reference} sera supprimée définitivement. Ses articles sont remis en stock.`}
         confirmLabel="Supprimer"
         cancelLabel="Garder"
         variant="danger"

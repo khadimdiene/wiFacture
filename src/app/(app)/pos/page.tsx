@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Search, ShoppingBag, Minus, Plus, Trash2, Printer, CheckCircle2, X, Banknote, Smartphone, CreditCard, RotateCcw, Check,
-  ScanLine, Settings2, ClipboardList, Share2, ReceiptText, LockKeyhole, History, Unlock,
+  ScanLine, Settings2, ClipboardList, Share2, ReceiptText, LockKeyhole, History, Unlock, Download,
 } from "lucide-react";
 import QRCode from "qrcode";
 import { supabase } from "@/lib/supabase";
@@ -17,7 +17,9 @@ import { useToast } from "@/components/ui/Toast";
 import { BarcodeScanner, useScannerInput } from "@/components/scan/BarcodeScanner";
 import { printHtml, escapeHtml, loadPosSettings, savePosSettings, DEFAULT_POS_SETTINGS, type PosSettings } from "@/lib/print";
 import { ProductThumb } from "@/components/pos/ProductThumb";
-import { nativeShare, whatsappShareUrl } from "@/lib/share";
+import { nativeShare, downloadBlob } from "@/lib/share";
+import { documentFileName, ticketToPdf } from "@/lib/pdf";
+import { useCompanySettings } from "@/lib/company";
 import { Sheet } from "@/components/pos/PosSheet";
 import {
   OpenSessionSheet, CloseSessionSheet, SessionHistorySheet, type CashSession, type SessionTotals, type TopLine,
@@ -86,6 +88,9 @@ interface Sale {
 export default function PosPage() {
   const toast = useToast();
   const { currentStore, org, canWrite } = useOrg();
+  const { company } = useCompanySettings(org?.id);
+  const shopName = company?.legal_name || org?.name || "WURE";
+  const [ticketBusy, setTicketBusy] = useState<"" | "pdf" | "share">("");
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -372,7 +377,7 @@ export default function PosPage() {
         )
         .join("");
       return `<div style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:${narrow ? 11 : 12}px;line-height:1.35">
-        <p style="text-align:center;font-size:${narrow ? 14 : 16}px;font-weight:bold;margin:0">${escapeHtml(org?.name ?? "WURE")}</p>
+        <p style="text-align:center;font-size:${narrow ? 14 : 16}px;font-weight:bold;margin:0">${escapeHtml(shopName)}</p>
         <p style="text-align:center;margin:2px 0">${escapeHtml(currentStore?.name ?? "")}</p>
         <p style="text-align:center;margin:2px 0">${new Date(sale.created_at).toLocaleString("fr-FR")}</p>
         <p style="text-align:center;margin:2px 0">Ticket ${escapeHtml(sale.reference)}</p>
@@ -387,7 +392,7 @@ export default function PosPage() {
         <p style="text-align:center;font-size:9px;margin:2px 0 0">WURE</p>
       </div>`;
     },
-    [org?.name, currentStore?.name, settings.paper, settings.footer],
+    [shopName, currentStore?.name, settings.paper, settings.footer],
   );
 
   const printTicket = useCallback(
@@ -401,22 +406,56 @@ export default function PosPage() {
     [ticketHtml, settings.paper, toast],
   );
 
-  const ticketText = (sale: Sale) =>
-    [
-      `${org?.name ?? "WURE"} — ${currentStore?.name ?? ""}`,
-      `Ticket ${sale.reference} · ${new Date(sale.created_at).toLocaleString("fr-FR")}`,
-      "",
-      ...(sale.sale_items ?? []).map((i) => `${i.quantity} × ${i.name} : ${fmtF(i.total)}`),
-      "",
-      `TOTAL : ${fmtF(sale.total)} (${sale.payment_method})`,
-      settings.footer || "Merci de votre visite",
-    ].join("\n");
-
-  const shareTicket = async (sale: Sale) => {
-    const text = ticketText(sale);
-    if (await nativeShare({ title: `Ticket ${sale.reference}`, text })) return;
-    window.open(whatsappShareUrl(text), "_blank", "noopener,noreferrer");
+  /** Le ticket en PDF (largeur du rouleau choisi), au nom de l'entreprise. */
+  const ticketFile = async (sale: Sale) => {
+    const blob = await ticketToPdf(await ticketHtml(sale), settings.paper);
+    return new File([blob], `${documentFileName(shopName, "Ticket", sale.reference)}.pdf`, { type: "application/pdf" });
   };
+
+  const downloadTicket = async (sale: Sale) => {
+    setTicketBusy("pdf");
+    try {
+      const file = await ticketFile(sale);
+      downloadBlob(file, file.name);
+      toast("Ticket PDF téléchargé");
+    } catch (err) {
+      console.error("Ticket PDF", err);
+      toast("Le PDF du ticket n'a pas pu être créé. Utilisez « Imprimer » puis « Enregistrer en PDF ».", "error");
+    } finally {
+      setTicketBusy("");
+    }
+  };
+
+  /** Envoi du PDF lui-même (WhatsApp, email…) ; sur ordinateur, le PDF est téléchargé pour être joint. */
+  const shareTicket = async (sale: Sale) => {
+    setTicketBusy("share");
+    try {
+      const file = await ticketFile(sale);
+      if (!(await nativeShare({ files: [file], title: `Ticket ${sale.reference}` }))) {
+        downloadBlob(file, file.name);
+        toast("Ticket PDF téléchargé : joignez-le à votre message WhatsApp ou email");
+      }
+    } catch (err) {
+      console.error("Ticket PDF", err);
+      toast("Le PDF du ticket n'a pas pu être créé. Utilisez « Imprimer » puis « Enregistrer en PDF ».", "error");
+    } finally {
+      setTicketBusy("");
+    }
+  };
+
+  const ticketActions = (sale: Sale, printLabel: string) => (
+    <div className="grid grid-cols-3 gap-2">
+      <button onClick={() => printTicket(sale)} className="flex h-12 flex-col items-center justify-center rounded-xl border border-gray-200 text-xs font-semibold text-ink sm:flex-row sm:gap-2 sm:text-sm">
+        <Printer className="h-4 w-4" /> {printLabel}
+      </button>
+      <button onClick={() => downloadTicket(sale)} disabled={!!ticketBusy} className="flex h-12 flex-col items-center justify-center rounded-xl border border-gray-200 text-xs font-semibold text-ink disabled:opacity-60 sm:flex-row sm:gap-2 sm:text-sm">
+        <Download className="h-4 w-4" /> {ticketBusy === "pdf" ? "Création…" : "PDF"}
+      </button>
+      <button onClick={() => shareTicket(sale)} disabled={!!ticketBusy} className="flex h-12 flex-col items-center justify-center rounded-xl bg-sky-600 text-xs font-semibold text-white disabled:opacity-60 sm:flex-row sm:gap-2 sm:text-sm">
+        <Share2 className="h-4 w-4" /> {ticketBusy === "share" ? "Préparation…" : "Envoyer"}
+      </button>
+    </div>
+  );
 
   const checkout = async () => {
     if (!currentStore || cart.length === 0) return;
@@ -760,14 +799,7 @@ export default function PosPage() {
             <p className="text-sm text-gray-500">
               Encaissé en {lastSale.payment_method} · ticket {lastSale.reference}
             </p>
-            <div className="mt-6 grid grid-cols-2 gap-2">
-              <button onClick={() => printTicket(lastSale)} className="flex h-12 items-center justify-center gap-2 rounded-xl border border-gray-200 text-sm font-semibold text-ink">
-                <Printer className="h-4 w-4" /> Imprimer
-              </button>
-              <button onClick={() => shareTicket(lastSale)} className="flex h-12 items-center justify-center gap-2 rounded-xl border border-gray-200 text-sm font-semibold text-ink">
-                <Share2 className="h-4 w-4" /> Envoyer
-              </button>
-            </div>
+            <div className="mt-6">{ticketActions(lastSale, "Imprimer")}</div>
             <button onClick={() => setLastSale(null)} className="mt-2 h-12 w-full rounded-xl bg-wax text-sm font-bold text-ink hover:bg-wax-dark">
               Nouvelle vente
             </button>
@@ -783,26 +815,8 @@ export default function PosPage() {
               {new Date(openSale.created_at).toLocaleString("fr-FR")} · {openSale.payment_method}
               {openSale.status === "annulée" && <span className="ml-1 font-semibold text-red-600">· annulée</span>}
             </p>
-            <ul className="divide-y divide-gray-100 rounded-xl border border-gray-100">
-              {(openSale.sale_items ?? []).map((i, k) => (
-                <li key={k} className="flex justify-between gap-3 px-3 py-2 text-sm">
-                  <span className="min-w-0">{i.quantity} × {i.name}</span>
-                  <span className="shrink-0 font-semibold">{formatCurrency(Number(i.total))}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="flex items-baseline justify-between">
-              <span className="text-sm text-gray-500">Total</span>
-              <span className="font-display text-2xl font-bold text-ink">{formatCurrency(Number(openSale.total))}</span>
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              <button onClick={() => printTicket(openSale)} className="flex h-12 items-center justify-center gap-2 rounded-xl border border-gray-200 text-sm font-semibold text-ink">
-                <Printer className="h-4 w-4" /> Réimprimer
-              </button>
-              <button onClick={() => shareTicket(openSale)} className="flex h-12 items-center justify-center gap-2 rounded-xl border border-gray-200 text-sm font-semibold text-ink">
-                <Share2 className="h-4 w-4" /> Envoyer
-              </button>
-            </div>
+            <TicketPreview sale={openSale} render={ticketHtml} />
+            {ticketActions(openSale, "Réimprimer")}
             {canWrite && openSale.status === "validée" && (
               <button onClick={() => setCancelTarget(openSale)} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold text-red-600 hover:bg-red-50">
                 <RotateCcw className="h-4 w-4" /> Annuler cette vente
@@ -1263,5 +1277,28 @@ function SettingsSheet({ settings, onSave, onTest, onClose }: { settings: PosSet
         </div>
       </div>
     </Sheet>
+  );
+}
+
+/** Aperçu du ticket tel qu'il sera imprimé ou envoyé en PDF. */
+function TicketPreview({ sale, render }: { sale: Sale; render: (s: Sale) => Promise<string> }) {
+  const key = `${sale.id}|${sale.status}`;
+  const [ticket, setTicket] = useState<{ key: string; html: string } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    render(sale).then((html) => alive && setTicket({ key: `${sale.id}|${sale.status}`, html }));
+    return () => {
+      alive = false;
+    };
+  }, [sale, render]);
+  if (!ticket || ticket.key !== key) return <div className="skeleton mx-auto h-72 w-full max-w-[302px] rounded-lg" />;
+  return (
+    <div className="rounded-xl bg-gray-100 p-3">
+      <div
+        className="mx-auto max-h-[46dvh] w-full max-w-[302px] overflow-y-auto overscroll-contain bg-white px-3 py-3 text-black shadow-md"
+        // HTML du ticket fabriqué par la caisse : les textes y sont déjà échappés.
+        dangerouslySetInnerHTML={{ __html: ticket.html }}
+      />
+    </div>
   );
 }

@@ -12,6 +12,7 @@ export function StatusBadge({ status, className }: StatusBadgeProps) {
     'envoyée': 'bg-orange-100 text-orange-700',
     'brouillon': 'bg-gray-100 text-gray-700',
     'en retard': 'bg-red-100 text-red-700',
+    'annulée': 'bg-gray-200 text-gray-600 line-through',
   };
 
   const statusLabels: Record<InvoiceStatus, string> = {
@@ -19,6 +20,7 @@ export function StatusBadge({ status, className }: StatusBadgeProps) {
     'envoyée': 'Envoyée',
     'brouillon': 'Brouillon',
     'en retard': 'En retard',
+    'annulée': 'Annulée',
   };
 
   return (

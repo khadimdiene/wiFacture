@@ -27,6 +27,8 @@ export interface InvoiceItem {
   quantity: number;
   unitPrice: number;
   total: number;
+  /** Produit du stock choisi dans la liste : la facture le retire du stock. */
+  productId?: string | null;
 }
 
 export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
@@ -139,7 +141,7 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
     setItems((list) =>
       list.map((item) =>
         item.id === id
-          ? { ...item, description: p.name, unitPrice: p.price, quantity: item.quantity || 1, total: Math.round((item.quantity || 1) * p.price) }
+          ? { ...item, productId: p.id.split(":")[0], description: p.name, unitPrice: p.price, quantity: item.quantity || 1, total: Math.round((item.quantity || 1) * p.price) }
           : item,
       ),
     );
@@ -149,6 +151,8 @@ export function CreateInvoiceForm({ initialData }: { initialData?: any }) {
     setItems(items.map(item => {
       if (item.id === id) {
         const updatedItem = { ...item, [field]: value };
+        // Nom changé à la main : la ligne n'est plus liée au produit du stock.
+        if (field === "description" && value !== item.description) updatedItem.productId = null;
         if (field === "quantity" || field === "unitPrice") {
           updatedItem.total = Math.round((Number(updatedItem.quantity) || 0) * (Number(updatedItem.unitPrice) || 0));
         }

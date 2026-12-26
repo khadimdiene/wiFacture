@@ -1,4 +1,4 @@
-export type InvoiceStatus = 'payée' | 'envoyée' | 'brouillon' | 'en retard';
+export type InvoiceStatus = 'payée' | 'envoyée' | 'brouillon' | 'en retard' | 'annulée';
 
 export interface Client {
   id: string;

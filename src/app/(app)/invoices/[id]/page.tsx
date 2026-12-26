@@ -1,7 +1,7 @@
 "use client";
 
 import { FitToWidth, InvoicePreview } from "@/components/invoices/InvoicePreview";
-import { Edit2, Trash2, Send, Download, CheckCircle, Clock, Share2, Printer, MessageCircle, Mail, X } from "lucide-react";
+import { Edit2, Trash2, Send, Download, CheckCircle, Clock, Share2, Printer, MessageCircle, Mail, X, Ban, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useParams } from "next/navigation";
 import { useState, useEffect } from "react";
@@ -33,6 +33,7 @@ export default function InvoiceDetailPage() {
   const [busy, setBusy] = useState<"" | "pdf" | "share">("");
   const [shareOpen, setShareOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
 
   useEffect(() => {
     const fetchInvoice = async () => {
@@ -169,7 +170,11 @@ export default function InvoiceDetailPage() {
       return;
     }
     setInvoice({ ...invoice, status: newStatus });
-    toast(`Facture marquée « ${newStatus} »`);
+    toast(
+      newStatus === "annulée"
+        ? `${invoice.documentType} ${invoice.reference} annulée : articles remis en stock`
+        : `${invoice.documentType} marquée « ${newStatus} »`,
+    );
   };
 
   const statusActions = canWrite && (
@@ -182,6 +187,9 @@ export default function InvoiceDetailPage() {
       )}
       {invoice.status === "envoyée" && (
         <ActionBtn onClick={() => handleStatusChange("en retard")} icon={Clock}>En retard</ActionBtn>
+      )}
+      {invoice.status === "annulée" && (
+        <ActionBtn onClick={() => handleStatusChange("brouillon")} icon={RotateCcw}>Réactiver</ActionBtn>
       )}
     </>
   );
@@ -199,6 +207,11 @@ export default function InvoiceDetailPage() {
           {canWrite && (
             <>
               <ActionBtn onClick={() => router.push(`/invoices/${invoice.id}/edit`)} icon={Edit2}>Modifier</ActionBtn>
+              {invoice.status !== "annulée" && (
+                <button onClick={() => setConfirmCancel(true)} className="flex h-10 items-center gap-2 rounded-xl border border-gray-200 bg-white px-3.5 text-sm font-semibold text-red-600 hover:bg-red-50">
+                  <Ban className="h-4 w-4" /> Annuler
+                </button>
+              )}
               <button onClick={() => setConfirmDelete(true)} className="flex h-10 w-10 items-center justify-center rounded-xl border border-gray-200 bg-white text-red-600 hover:bg-red-50" aria-label="Supprimer la facture">
                 <Trash2 className="h-4 w-4" />
               </button>
@@ -266,10 +279,22 @@ export default function InvoiceDetailPage() {
       <ConfirmModal
         isOpen={confirmDelete}
         title="Supprimer cette facture ?"
-        message={`La facture ${invoice.reference} sera définitivement supprimée.`}
+        message={`La facture ${invoice.reference} sera définitivement supprimée. Ses articles sont remis en stock.`}
         confirmLabel="Supprimer"
         onConfirm={handleDelete}
         onCancel={() => setConfirmDelete(false)}
+      />
+      <ConfirmModal
+        isOpen={confirmCancel}
+        title={`Annuler ${invoice.documentType.toLowerCase() === "facture" ? "cette facture" : "ce document"} ?`}
+        message={`${invoice.reference} reste visible avec la mention « Annulée »${invoice.documentType === "Facture" ? " et ses articles sont remis en stock" : ""}. Vous pourrez la réactiver.`}
+        confirmLabel={invoice.documentType === "Facture" ? "Annuler la facture" : "Annuler le document"}
+        cancelLabel="Garder"
+        onConfirm={() => {
+          setConfirmCancel(false);
+          handleStatusChange("annulée");
+        }}
+        onCancel={() => setConfirmCancel(false)}
       />
     </div>
   );
